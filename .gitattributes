@@ -1,0 +1,4 @@
+# Windows でも Linux でもスクリプトが動くように改行コードを固定する
+*.sh  text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf

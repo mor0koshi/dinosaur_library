@@ -116,6 +116,34 @@ C:\STM32_Projects\
 ## 準備 2：プロジェクトに組み込む
 
 CubeMX で作ったプロジェクトに、3 か所書き足します。
+下のスクリプトを使えば、自動でもできます (Windows でも Linux でも使えます)。
+
+### 自動でやる
+
+CubeMX で Toolchain を **CMake** にしてコードを生成したら、VS Code のターミナルを開きます。
+プロジェクトのフォルダにいることを確かめてから、次を 1 回実行します。
+
+**Windows** (PowerShell でもコマンドプロンプトでも同じ):
+
+```bat
+..\dinosaur_library\tools\stm32_init.bat
+```
+
+**Linux**:
+
+```bash
+bash ../dinosaur_library/tools/stm32_init.sh
+```
+
+やってくれること:
+- `Core/Inc/loop.h` と `Core/Src/loop.c` を作る
+- main.c の USER CODE の中に `#include`、`setup();`、`loop();` を追加する
+- CMakeLists.txt に dinosaur_library と loop.c を追加する
+
+そのあと VS Code で「CMake: Delete Cache and Reconfigure」を実行してからビルドします。
+何回実行しても、同じ行が二重に入ることはありません。
+
+自動でやった人は ③ に進んでください。手でやる人は ① から読みます。
 
 ### ① CMakeLists.txt に 2 行足す
 
