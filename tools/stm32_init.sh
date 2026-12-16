@@ -1,11 +1,40 @@
 #!/bin/bash
 # CubeMX生成直後のプロジェクトに loop.c/.h と dinosaur_library を組み込む
 # 使い方: プロジェクトフォルダで  bash ../dinosaur_library/tools/stm32_init.sh
-# Windows では stm32_init.bat を使う(中身は stm32_init.ps1)
+# Windows では stm32_init.bat を使う(中身は stm32_init.ps1。やることは同じ)
 set -e
 MAIN=Core/Src/main.c
 CM=CMakeLists.txt
-[ -f "$MAIN" ] && [ -f "$CM" ] || { echo "プロジェクトフォルダで実行してください"; exit 1; }
+if [ ! -f "$MAIN" ] || [ ! -f "$CM" ]; then
+  echo "エラー: Core/Src/main.c と CMakeLists.txt が見つかりません。"
+  echo "CubeMX で Toolchain を CMake にして作ったプロジェクトのフォルダで実行してください。"
+  exit 1
+fi
+
+# $1 のファイルで、$2 (正規表現) に合う行のすぐ下に $3 を入れる ($3 の \n は改行)
+# $4 が last なら最後に合う行、それ以外は最初に合う行の下に入れる
+# 改行コード (CRLF / LF) は、その行に合わせる
+add_after() {
+  local f=$1 re=$2 txt=$3 which=${4:-first} n
+  if [ "$which" = last ]; then
+    n=$(grep -nE "$re" "$f" | tail -n 1 | cut -d: -f1)
+  else
+    n=$(grep -nE "$re" "$f" | head -n 1 | cut -d: -f1)
+  fi
+  if [ -z "$n" ]; then
+    echo "注意: $f に「$re」の行が見つからないので、追加できませんでした: $txt"
+    return 0
+  fi
+  awk -v n="$n" -v txt="$txt" '
+    { print }
+    NR == n {
+      cr = (/\r$/) ? "\r" : ""
+      k = split(txt, a, "\n")
+      for (i = 1; i <= k; i++) print a[i] cr
+    }' "$f" > "$f.tmp"
+  cat "$f.tmp" > "$f"
+  rm -f "$f.tmp"
+}
 
 # dinosaur_library をプロジェクトの1つ上のフォルダに用意する(なければ GitHub から取ってくる)
 LIB_URL=https://github.com/mor0koshi/dinosaur_library.git
@@ -23,6 +52,7 @@ fi
 #define LOOP_H
 
 #include "main.h"
+#include "dinosaur_library.h"
 
 void setup(void);
 void loop(void);
@@ -31,6 +61,9 @@ void loop(void);
 H
 [ -f Core/Src/loop.c ] || cat > Core/Src/loop.c <<'C'
 #include "loop.h"
+
+// main.c で作られた htim1 や huart2 などを使うときは、ここに書く
+// 例: extern TIM_HandleTypeDef htim1;
 
 void setup(void)
 {
@@ -44,13 +77,16 @@ void loop(void)
 C
 
 # main.c(USER CODE の中だけに追加するので CubeMX 再生成でも消えない)
-grep -q '#include "loop.h"' $MAIN || sed -i '/USER CODE BEGIN Includes/a\#include "dinosaur_library.h"\n#include "loop.h"' $MAIN
-grep -q 'setup();' $MAIN || sed -i '/USER CODE BEGIN 2 \*\//a\  setup();' $MAIN
-grep -q 'loop();'  $MAIN || sed -i '/USER CODE BEGIN 3 \*\//a\    loop();' $MAIN
+# loop.h → dinosaur_library.h の順に Includes の下へ入れるので、上から dinosaur_library.h, loop.h の順になる
+grep -q '#include "loop.h"' "$MAIN"             || add_after "$MAIN" 'USER CODE BEGIN Includes' '#include "loop.h"'
+grep -q '#include "dinosaur_library.h"' "$MAIN" || add_after "$MAIN" 'USER CODE BEGIN Includes' '#include "dinosaur_library.h"'
+grep -qE '(^|[^A-Za-z0-9_])setup\(\);' "$MAIN" || add_after "$MAIN" 'USER CODE BEGIN 2 \*/' '  setup();'
+# BEGIN 3 が2つあるファイルもあるので、END 3 に近い最後のほうに入れる
+grep -qE '(^|[^A-Za-z0-9_])loop\(\);' "$MAIN"  || add_after "$MAIN" 'USER CODE BEGIN 3 \*/' '    loop();' last
 
 # CMakeLists.txt
-grep -q 'Core/Src/loop.c' $CM || sed -i '/# Add user sources here/a\    Core/Src/loop.c' $CM
-grep -q 'dinosaur_library dinosaur_library' $CM || sed -i '/add_subdirectory(cmake\/stm32cubemx)/a\add_subdirectory(../dinosaur_library dinosaur_library)' $CM
-grep -q '^\s*dinosaur_library\s*$' $CM || sed -i '/^\s*stm32cubemx\s*$/a\    dinosaur_library' $CM
+grep -q 'Core/Src/loop.c' "$CM"                   || add_after "$CM" '# Add user sources here' '    Core/Src/loop.c'
+grep -q 'dinosaur_library dinosaur_library' "$CM" || add_after "$CM" 'add_subdirectory\(cmake/stm32cubemx\)' 'add_subdirectory(../dinosaur_library dinosaur_library)'
+grep -qE '^\s*dinosaur_library\s*$' "$CM"         || add_after "$CM" '^\s*stm32cubemx\s*$' '    dinosaur_library'
 
 echo "完了: CMake: Delete Cache and Reconfigure してからビルドしてください"
