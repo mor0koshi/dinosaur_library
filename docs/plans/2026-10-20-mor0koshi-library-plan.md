@@ -1,5 +1,9 @@
 # mor0koshi_library Implementation Plan
 
+> [!NOTE]
+> **これは実装したときの記録で、今のコードとは違うところがあります。** 今の仕様は `docs/specs/2026-10-20-dinosaur-library-design.md` と `include/` のヘッダーを見てください。
+> たとえば `sbus_stick` は、ここでは -1000〜+1000 の `int` ですが、今は -1.0〜+1.0 の `float` です (2026-12-21 に変更)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** STM32 HAL のプロジェクトで、CAN・SBUS・エンコーダー・ロボマスモーター (M3508 / M2006) を `init` を呼ぶだけで使えるようにする C のライブラリを作る。

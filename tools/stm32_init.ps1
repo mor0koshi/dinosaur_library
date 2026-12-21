@@ -24,7 +24,7 @@ function Write-New($path, $text) { [System.IO.File]::WriteAllText($path, $text, 
 
 # $pattern (正規表現) に合う行のすぐ下に $insert を入れる ($insert の `n は改行)
 # -Last なら最後に合う行、
-# -Close なら最初に合う行より下で、最初の「)」だけの行 (かっこの閉じ)、
+# -Close なら最初に合う行で開いた「(」が閉じる行 (1 行で閉じていればその行)、
 # それ以外は最初に合う行の下に入れる
 # 改行コード (CRLF / LF) は元のファイルに合わせる
 function Add-After($text, $pattern, $insert, [switch]$Last, [switch]$Close) {
@@ -38,16 +38,27 @@ function Add-After($text, $pattern, $insert, [switch]$Last, [switch]$Close) {
             if (-not $Last) { break }
         }
     }
-    if ($hit -ge 0 -and $Close) {
-        $start = $hit
-        $hit = -1
-        for ($i = $start; $i -lt $lines.Count; $i++) {
-            if ($lines[$i] -match '^\s*\)\s*$') { $hit = $i; break }
-        }
-    }
     if ($hit -lt 0) {
         Write-Host "注意: 「$pattern」の行が見つからないので、追加できませんでした: $insert"
         return $text
+    }
+    if ($Close) {
+        # 見つけた行から ( と ) の数を数えて、0 に戻った行を探す (# から後ろはコメントなので数えない)
+        $start = $hit
+        $hit = -1
+        $depth = 0
+        $opened = $false
+        for ($i = $start; $i -lt $lines.Count; $i++) {
+            $code = ($lines[$i] -split '#', 2)[0]
+            $o = ([regex]::Matches($code, '\(')).Count
+            $depth += $o - ([regex]::Matches($code, '\)')).Count
+            if ($o -gt 0) { $opened = $true }
+            if ($opened -and $depth -le 0) { $hit = $i; break }
+        }
+        if ($hit -lt 0) {
+            Write-Host "注意: 「$pattern」の行の閉じかっこ「)」が見つからないので、追加できませんでした: $insert"
+            return $text
+        }
     }
     $lines.InsertRange($hit + 1, [string[]]($insert -split "`n"))
     return ($lines -join $nl)

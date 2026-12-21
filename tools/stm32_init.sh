@@ -13,7 +13,7 @@ fi
 
 # $1 のファイルで、$2 (正規表現) に合う行のすぐ下に $3 を入れる ($3 の \n は改行)
 # $4 が last なら最後に合う行、
-# $4 が close なら最初に合う行より下で、最初の「)」だけの行 (かっこの閉じ)、
+# $4 が close なら最初に合う行で開いた「(」が閉じる行 (1 行で閉じていればその行)、
 # それ以外は最初に合う行の下に入れる
 # 改行コード (CRLF / LF) は、その行に合わせる
 add_after() {
@@ -23,12 +23,26 @@ add_after() {
   else
     n=$(grep -nE "$re" "$f" | head -n 1 | cut -d: -f1)
   fi
-  if [ -n "$n" ] && [ "$which" = close ]; then
-    n=$(awk -v s="$n" 'NR >= s && /^[ \t]*\)[ \t]*\r?$/ { print NR; exit }' "$f")
-  fi
   if [ -z "$n" ]; then
     echo "注意: $f に「$re」の行が見つからないので、追加できませんでした: $txt"
     return 0
+  fi
+  if [ "$which" = close ]; then
+    # 見つけた行から ( と ) の数を数えて、0 に戻った行を探す (# から後ろはコメントなので数えない)
+    n=$(awk -v s="$n" '
+      NR < s { next }
+      {
+        line = $0
+        sub(/#.*/, "", line)
+        o = gsub(/\(/, "(", line)
+        depth += o - gsub(/\)/, ")", line)
+        if (o > 0) opened = 1
+        if (opened && depth <= 0) { print NR; exit }
+      }' "$f")
+    if [ -z "$n" ]; then
+      echo "注意: $f の「$re」の行の閉じかっこ「)」が見つからないので、追加できませんでした: $txt"
+      return 0
+    fi
   fi
   awk -v n="$n" -v txt="$txt" '
     { print }
