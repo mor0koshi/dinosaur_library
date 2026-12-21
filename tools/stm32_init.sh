@@ -12,7 +12,9 @@ if [ ! -f "$MAIN" ] || [ ! -f "$CM" ]; then
 fi
 
 # $1 のファイルで、$2 (正規表現) に合う行のすぐ下に $3 を入れる ($3 の \n は改行)
-# $4 が last なら最後に合う行、それ以外は最初に合う行の下に入れる
+# $4 が last なら最後に合う行、
+# $4 が close なら最初に合う行より下で、最初の「)」だけの行 (かっこの閉じ)、
+# それ以外は最初に合う行の下に入れる
 # 改行コード (CRLF / LF) は、その行に合わせる
 add_after() {
   local f=$1 re=$2 txt=$3 which=${4:-first} n
@@ -20,6 +22,9 @@ add_after() {
     n=$(grep -nE "$re" "$f" | tail -n 1 | cut -d: -f1)
   else
     n=$(grep -nE "$re" "$f" | head -n 1 | cut -d: -f1)
+  fi
+  if [ -n "$n" ] && [ "$which" = close ]; then
+    n=$(awk -v s="$n" 'NR >= s && /^[ \t]*\)[ \t]*\r?$/ { print NR; exit }' "$f")
   fi
   if [ -z "$n" ]; then
     echo "注意: $f に「$re」の行が見つからないので、追加できませんでした: $txt"
@@ -88,5 +93,7 @@ grep -qE '(^|[^A-Za-z0-9_])loop\(\);' "$MAIN"  || add_after "$MAIN" 'USER CODE B
 grep -q 'Core/Src/loop.c' "$CM"                   || add_after "$CM" '# Add user sources here' '    Core/Src/loop.c'
 grep -q 'dinosaur_library dinosaur_library' "$CM" || add_after "$CM" 'add_subdirectory\(cmake/stm32cubemx\)' 'add_subdirectory(../dinosaur_library dinosaur_library)'
 grep -qE '^\s*dinosaur_library\s*$' "$CM"         || add_after "$CM" '^\s*stm32cubemx\s*$' '    dinosaur_library'
+# printf で小数 (%f) を表示できるようにする (sbus_stick などが float を返すため)
+grep -q '_printf_float' "$CM"                     || add_after "$CM" '^target_link_libraries\(\$\{CMAKE_PROJECT_NAME\}' 'target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -u _printf_float)  # printf %f' close
 
 echo "完了: CMake: Delete Cache and Reconfigure してからビルドしてください"

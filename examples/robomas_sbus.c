@@ -43,7 +43,7 @@ void example_robomas_sbus_loop(void) {
         robomas_stop_all(&rm); /* プロポが切れたら全部止める */
     } else {
         /* 左スティック上下 (ch1) で M3508 を ±300rpm */
-        robomas_set_rpm(wheel, (float)sbus_stick(&sbus, 1) * 0.3f);
+        robomas_set_rpm(wheel, sbus_stick(&sbus, 1) * 300.0f);
         /* 3 段スイッチ (ch6) で M2006 を -90 / 0 / +90 度 */
         robomas_set_angle(arm, (float)sbus_switch3(&sbus, 6) * 90.0f);
     }

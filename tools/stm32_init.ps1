@@ -23,9 +23,11 @@ function Write-Text($path, $text) { [System.IO.File]::WriteAllText($path, $text,
 function Write-New($path, $text) { [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false))) }
 
 # $pattern (正規表現) に合う行のすぐ下に $insert を入れる ($insert の `n は改行)
-# -Last なら最後に合う行、それ以外は最初に合う行の下に入れる
+# -Last なら最後に合う行、
+# -Close なら最初に合う行より下で、最初の「)」だけの行 (かっこの閉じ)、
+# それ以外は最初に合う行の下に入れる
 # 改行コード (CRLF / LF) は元のファイルに合わせる
-function Add-After($text, $pattern, $insert, [switch]$Last) {
+function Add-After($text, $pattern, $insert, [switch]$Last, [switch]$Close) {
     $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($l in ($text -split "`r?`n")) { $lines.Add($l) }
@@ -34,6 +36,13 @@ function Add-After($text, $pattern, $insert, [switch]$Last) {
         if ($lines[$i] -match $pattern) {
             $hit = $i
             if (-not $Last) { break }
+        }
+    }
+    if ($hit -ge 0 -and $Close) {
+        $start = $hit
+        $hit = -1
+        for ($i = $start; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^\s*\)\s*$') { $hit = $i; break }
         }
     }
     if ($hit -lt 0) {
@@ -112,6 +121,8 @@ $t = Read-Text $CM
 if (-not $t.Contains('Core/Src/loop.c'))                   { $t = Add-After $t '# Add user sources here' '    Core/Src/loop.c' }
 if (-not $t.Contains('dinosaur_library dinosaur_library')) { $t = Add-After $t 'add_subdirectory\(cmake/stm32cubemx\)' 'add_subdirectory(../dinosaur_library dinosaur_library)' }
 if ($t -notmatch '(?m)^\s*dinosaur_library\s*$')           { $t = Add-After $t '^\s*stm32cubemx\s*$' '    dinosaur_library' }
+# printf で小数 (%f) を表示できるようにする (sbus_stick などが float を返すため)
+if (-not $t.Contains('_printf_float'))                     { $t = Add-After $t '^target_link_libraries\(\$\{CMAKE_PROJECT_NAME\}' 'target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -u _printf_float)  # printf %f' -Close }
 Write-Text $CM $t
 
 Write-Host '完了: CMake: Delete Cache and Reconfigure してからビルドしてください'

@@ -8,7 +8,7 @@
  *   // メインループで毎周期 1 回
  *   sbus_update(&sbus);
  *   if (!sbus_ok(&sbus)) { 全部止める }
- *   int ly = sbus_stick(&sbus, 1);       // -1000〜+1000
+ *   float ly = sbus_stick(&sbus, 1);     // -1.0〜+1.0
  *
  * CubeMX の準備: UART を 100000bps・9bit (偶数パリティ込み)・ストップビット 2 にし、
  * RX の DMA (Normal。Circular は不可) と UART の割り込みをオンにする。F7 は「RX 反転」もオン。
@@ -72,8 +72,8 @@ void sbus_update(sbus_t *s);
  */
 bool sbus_ok(const sbus_t *s);
 
-/* スティック: -1000〜+1000。中立 ± 不感帯は 0。sbus_ok が false なら 0 */
-int sbus_stick(const sbus_t *s, int ch);
+/* スティック: -1.0〜+1.0 (float)。中立 ± 不感帯は 0。sbus_ok が false なら 0 */
+float sbus_stick(const sbus_t *s, int ch);
 /* 2 段スイッチ: 中立より大きければ 1、それ以外は 0。sbus_ok が false なら 0 */
 int sbus_switch2(const sbus_t *s, int ch);
 /* 3 段スイッチ: 上の境目より大きければ +1、下の境目より小さければ -1、それ以外は 0。sbus_ok が false なら 0 */

@@ -9,12 +9,12 @@ STM32 のロボット用ライブラリです。ライブラリというのは�
 ```c
 sbus_init(&sbus, &huart5);        // 最初に 1 回：受信を始める
 sbus_update(&sbus);               // ループで毎回：最新の値を写し取る
-int ly = sbus_stick(&sbus, 1);    // スティックの値 (-1000〜+1000)
+float ly = sbus_stick(&sbus, 1);  // スティックの値 (-1.0〜+1.0)
 ```
 
 | 部品 | 関数の頭 | できること |
 |---|---|---|
-| **SBUS** | `sbus_` | プロポの受信。スティックを −1000〜+1000、スイッチを −1 / 0 / +1 に変換する。電波が切れたかどうかもわかる |
+| **SBUS** | `sbus_` | プロポの受信。スティックを −1.0〜+1.0、スイッチを −1 / 0 / +1 に変換する。電波が切れたかどうかもわかる |
 | **エンコーダー** | `encoder_` | 回転数 [rpm]、何回転したか、起動してからのカウント |
 | **CAN** | `can_` | 好きな ID でデータを送る・受け取る。相手から届かなくなったかどうかもわかる |
 | **エンコーダー CAN** | `encoder_can_` | エンコーダーの値を、CAN で別の基板に送る |
@@ -139,11 +139,12 @@ bash ../dinosaur_library/tools/stm32_init.sh
 - `Core/Inc/loop.h` と `Core/Src/loop.c` を作る
 - main.c の USER CODE の中に `#include`、`setup();`、`loop();` を追加する
 - CMakeLists.txt に dinosaur_library と loop.c を追加する
+- CMakeLists.txt に、printf で小数を表示できるようにする 1 行を追加する (「[④ printf で小数を表示できるようにする](#④-printf-で小数を表示できるようにする)」)
 
 そのあと VS Code で「CMake: Delete Cache and Reconfigure」を実行してからビルドします。
 何回実行しても、同じ行が二重に入ることはありません。
 
-自動でやった人は ③ に進んでください。手でやる人は ① から読みます。
+自動でやった人は ③ に進んでください (④ はもう済んでいます)。手でやる人は ① から読みます。
 
 ### ① CMakeLists.txt に 2 行足す
 
@@ -192,6 +193,39 @@ CubeMX で使っていない機能 (たとえば CAN) の部品は、自動で�
 ビルドして「Build finished with exit code 0」と出れば、組み込みは完了です。
 まだライブラリの関数を呼んでいないので、ボードの動きは変わりません。
 
+### ④ printf で小数を表示できるようにする
+
+自動でやった人は、スクリプトがこの 1 行も足しているので、読むだけで大丈夫です。手でやる人は自分で足します。
+
+`sbus_stick` は小数 (`float`) を返します。ところが STM32 の printf は、**そのままでは小数 (`%f`) を表示しません**。
+プログラムを小さくするため、小数を表示する部分が初めから外されているからです。
+`printf("%f", 0.5f)` と書いても、エラーも警告も出ずに、**何も表示されません** (そこだけ空になる)。
+
+プロジェクトの `CMakeLists.txt` の、`target_link_libraries(...)` のすぐ下に 1 行足します。
+
+```cmake
+target_link_libraries(${CMAKE_PROJECT_NAME}
+    stm32cubemx
+    dinosaur_library
+
+    # Add user defined libraries
+)
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -u _printf_float)   # ← この行を足す (printf で小数を出す)
+```
+
+足したら「CMake: Delete Cache and Reconfigure」をしてからビルドします。
+プログラムが 12 KB くらい大きくなりますが、F446RE (512 KB) や F767ZI (2 MB) なら気にしなくて大丈夫です。
+
+> [!NOTE]
+> STM32CubeIDE を使っている人は、プロジェクトのプロパティ → C/C++ Build → Settings → MCU/MPU Settings の
+> 「Use float with printf from newlib-nano (-u _printf_float)」にチェックを入れます。
+
+この行を足さずに済ませたいときは、1000 倍して整数にしてから `%d` で表示します。
+
+```c
+printf("ly=%d\r\n", (int)(sbus_stick(&sbus, 1) * 1000));   // 0.5 なら 500 と表示される
+```
+
 ---
 
 ## 準備 3：main.c のどこに書くか
@@ -229,8 +263,8 @@ int main(void)
   while (1)
   {
     sbus_update(&sbus);               // ③ ループで毎回 update
-    int ly = sbus_stick(&sbus, 1);    //    そのあとで値を読む
-    printf("ly=%d\r\n", ly);
+    float ly = sbus_stick(&sbus, 1);  //    そのあとで値を読む
+    printf("ly=%.3f\r\n", ly);       //    小数を表示するには準備 2 の ④ が必要
     HAL_Delay(100);
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
@@ -279,15 +313,19 @@ sbus_init(&sbus, &huart5);              // 受信を始める
 while (1)
 {
   sbus_update(&sbus);                   // 最新の値を写し取る
-  printf("ok=%d  stick=%5d  sw=%2d  raw=%4d\r\n",
+  printf("ok=%d  stick=%6.3f  sw=%2d  raw=%4d\r\n",
          sbus_ok(&sbus),                // 受信できているか (1 / 0)
-         sbus_stick(&sbus, 1),          // スティック (-1000〜+1000)
+         sbus_stick(&sbus, 1),          // スティック (-1.0〜+1.0)
          sbus_switch3(&sbus, 4),        // 3 段スイッチ (-1 / 0 / +1)
          sbus_raw(&sbus, 1));           // 生の値 (スティックならだいたい 368〜1680)
   HAL_Delay(100);
 ```
 
-シリアルモニターに `ok=1` と出て、スティックを動かすと `stick` が −1000〜+1000 のあいだで変われば成功です。
+シリアルモニターに `ok=1` と出て、スティックを動かすと `stick` が −1.000〜+1.000 のあいだで変われば成功です。
+
+> [!IMPORTANT]
+> `stick=` のあとが空になるときは、printf が小数を表示できていません。
+> 「[④ printf で小数を表示できるようにする](#④-printf-で小数を表示できるようにする)」の 1 行を `CMakeLists.txt` に足してください。
 
 ### 1 行ずつの説明
 
@@ -297,7 +335,7 @@ while (1)
 | `sbus_init(&sbus, &huart5);` | UART5 で受信を始める。データが届くと、割り込みでライブラリが自動で受け取って、`sbus` の中に書いておいてくれる。ノイズで受信が止まっても、自動で受信し直す |
 | `sbus_update(&sbus);` | 割り込みで届いた最新の値を、使う用の場所に写し取る。読んでいる途中で値が変わらないようにするため。値を読む前に毎回呼ぶ |
 | `sbus_ok(&sbus)` | うまく受信できていれば 1 (true)、だめなら 0 (false) |
-| `sbus_stick(&sbus, 1)` | スティックの値。真ん中で 0、端で ±1000 |
+| `sbus_stick(&sbus, 1)` | スティックの値 (小数)。真ん中で 0、端で ±1.0 |
 | `sbus_switch3(&sbus, 4)` | 3 段スイッチ。−1 / 0 / +1 |
 | `sbus_switch2(&sbus, 4)` | 2 段スイッチ。0 / 1 |
 | `sbus_raw(&sbus, 1)` | 生の値 (届いた数字そのまま)。講習 04 で見た値と同じ。スティックならだいたい 368〜1680、スイッチは段ごとに決まった値で、チャンネルやプロポによって違う |
@@ -363,7 +401,7 @@ sbus_set_deadband(&sbus, 26);                   // 真ん中から ±26 以内�
 長く使ったプロポや、落として壊れかけたプロポは、**スティックごとに**値がずれることがあります。たとえば次のような症状です。
 
 - スティックを離しても `sbus_stick` が 0 にならない (真ん中がずれている)
-- 端まで倒しても ±1000 にならない (端まで値が出ない)
+- 端まで倒しても ±1.0 にならない (端まで値が出ない)
 - 3 段スイッチの真ん中や端が、正しく読めない
 
 そのときは、**ずれているチャンネルだけ** 値を直せます。手順は次のとおりです。
@@ -387,7 +425,7 @@ sbus_set_channel_range(&sbus, 1, 410, 1040, 1590);   // CH2 だけ：いちば�
 sbus_set_channel_deadband(&sbus, 1, 40);             // CH2 だけ：真ん中から ±40 以内は 0 (真ん中がふらつくとき)
 ```
 
-これで CH2 は、離すと 0、端まで倒すと ±1000 になります。ほかのチャンネルは今までどおりです。
+これで CH2 は、離すと 0、端まで倒すと ±1.0 になります。ほかのチャンネルは今までどおりです。
 その CH の 3 段スイッチ・2 段スイッチの境目も、書いた 3 つの値から決まります。
 
 | 関数 | 直すもの |
@@ -396,8 +434,8 @@ sbus_set_channel_deadband(&sbus, 1, 40);             // CH2 だけ：真ん中�
 | `sbus_set_channel_deadband(&sbus, ch, 幅)` | そのチャンネルだけの不感帯 (真ん中から ±幅 は 0) |
 
 > [!TIP]
-> - 端の値は、メモした値より **10 くらい内側** (上の例なら 400 → 410、1600 → 1590) を書くと、毎回きちんと ±1000 まで届きます。
->   書いた値より外側は、±1000 で止まります
+> - 端の値は、メモした値より **10 くらい内側** (上の例なら 400 → 410、1600 → 1590) を書くと、毎回きちんと ±1.0 まで届きます。
+>   書いた値より外側は、±1.0 で止まります
 > - 真ん中の値が毎回少し違うときは、何回か離してみて、いちばんよく出る値を真ん中にし、ふらつく幅より少し大きい不感帯にします
 > - 全部のチャンネルをまとめて決める `sbus_set_stick_range` / `sbus_set_deadband` は、チャンネルごとの設定も上書きします。
 >   両方使うときは、**まとめての方を先に**、チャンネルごとの方をあとに書きます
@@ -405,14 +443,18 @@ sbus_set_channel_deadband(&sbus, 1, 40);             // CH2 だけ：真ん中�
 
 ### スティックでモーターの速さを決める例
 
-スティックの −1000〜+1000 を、PWM の −255〜+255 に直します (講習 03・05)。
+スティックの −1.0〜+1.0 を、PWM の −255〜+255 に直します (講習 03・05)。いちばん大きくしたい値を掛けるだけです。
 
 ```c
-int v = sbus_stick(&sbus, 1) * 255 / 1000;   // 先に掛けてから割る
+int v = sbus_stick(&sbus, 1) * 255;   // 0.5 なら 127 (小数点以下は切り捨て)
 ```
 
-`sbus_stick(&sbus, 1) / 1000 * 255` の順だと、`500 / 1000` が 0 になってしまいます
-(整数どうしの割り算は、小数点以下が切り捨てられるため)。**掛け算を先に**書きましょう。
+小数のまま掛け算をして、最後に `int` に入れたところで小数点以下が切り捨てられます。
+
+> [!WARNING]
+> `sbus_stick` の値を、**掛け算をする前に `int` に入れないでください**。
+> `int ly = sbus_stick(&sbus, 1);` と書くと、エラーも警告も出ずに小数点以下が切り捨てられて、
+> 端まで倒したとき以外は**ずっと 0** になります。入れ物は `float ly` にします。
 
 ### よくある間違い
 
@@ -421,6 +463,8 @@ int v = sbus_stick(&sbus, 1) * 255 / 1000;   // 先に掛けてから割る
 | `sbus_init(sbus, huart5);` | ビルドエラー | `&` を付ける：`sbus_init(&sbus, &huart5);` |
 | `sbus_update` を書いていない | 値がずっと 0 のまま | ループの中で毎回呼ぶ |
 | `sbus_init` を `while` の中に書いた | ほとんど受信できない | `USER CODE BEGIN 2` に移す |
+| `int ly = sbus_stick(&sbus, 1);` | 端まで倒したとき以外、ずっと 0 | 入れ物を `float` にする：`float ly = sbus_stick(&sbus, 1);` |
+| `printf("%f", ly)` | 何も表示されない | 「[④ printf で小数を表示できるようにする](#④-printf-で小数を表示できるようにする)」の 1 行を足す |
 | `sbus_stick(&sbus, 2)` で CH2 を読もうとした | 1 つ隣のチャンネルが読める | 番号は 0 から：CH2 は `1` |
 
 ---
@@ -554,13 +598,13 @@ CAN の 1 回分のデータは 8 バイトです。「何バイト目に、何�
 
 ```c
 // 送る側
-can_put_i16(d, 0, sbus_stick(&sbus, 1));   // 0〜1 バイト目：左スティック
-can_put_i16(d, 2, sbus_stick(&sbus, 2));   // 2〜3 バイト目：右スティック
+can_put_float(d, 0, sbus_stick(&sbus, 1));   // 0〜3 バイト目：左スティック
+can_put_float(d, 4, sbus_stick(&sbus, 2));   // 4〜7 バイト目：右スティック
 can_send(&can1, 0x100, d, 8);
 
 // 受け取る側
-int left  = can_get_i16(r, 0);
-int right = can_get_i16(r, 2);
+float left  = can_get_float(r, 0);
+float right = can_get_float(r, 4);
 ```
 
 ### 相手から届かなくなったら止める
@@ -647,7 +691,7 @@ while (1)
     if (!sbus_ok(&sbus)) {                     // 受信できていなければ
       robomas_stop_all(&rm);                   //   全部止める
     } else {                                   // 受信できていれば
-      robomas_set_rpm(wheel, sbus_stick(&sbus, 1) * 0.3f);   // スティックで ±300rpm
+      robomas_set_rpm(wheel, sbus_stick(&sbus, 1) * 300.0f); // スティックで ±300rpm
     }
     robomas_update(&rm);                       // 止めているときも、毎回必ず呼ぶ
   }
@@ -863,7 +907,7 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 | ビルドで `multiple definition of 'can_send'` など | 自分の関数の名前がライブラリと同じ。自分の方の名前を変える |
 | `dinosaur_library.h` が見つからない／`add_subdirectory` でエラー | CMakeLists.txt の 2 か所を足した？ ライブラリのフォルダはプロジェクトの隣で、名前はちょうど `dinosaur_library`？ (ZIP の「-main」が残っていない？) |
 | `sbus_ok` がずっと 0 | 講習 04 のトラブルの表と同じ確認 (配線・反転・通信設定・NVIC)。DMA が Circular だと `sbus_init` が失敗する |
-| スティックを離しても `sbus_stick` が 0 にならない／端まで倒しても ±1000 にならない | プロポの値がずれている。「[プロポの値がずれているとき](#プロポの値がずれているとき)」の手順で `sbus_set_channel_range` を書く |
+| スティックを離しても `sbus_stick` が 0 にならない／端まで倒しても ±1.0 にならない | プロポの値がずれている。「[プロポの値がずれているとき](#プロポの値がずれているとき)」の手順で `sbus_set_channel_range` を書く |
 | 値がずっと変わらない | ループで `sbus_update` / `encoder_update` を呼んでいる？ |
 | `can_init` が `LIB_ERR_IRQ_OFF` | NVIC で「CAN1 RX0 interrupt」と「CAN1 TX interrupts」の両方にチェックした？ |
 | CAN で何も受け取れない | `can_listen` より先に `can_init` を呼んだ？ (逆だと `lib error 1 in can_listen`) 講習 08 のフィルタの設定が残っていない？ 講習 08 のつまずきポイント (速度・終端抵抗・Normal モード) も確認 |
@@ -899,7 +943,7 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 - [ ] **SBUS**：`sbus_raw` の値を表示し、スティックを動かすと変わる
 - [ ] **SBUS**：受信機のコネクタを抜くと、0.2 秒以内に `sbus_ok` が 0 になる
 - [ ] **SBUS**：送信機の電源を切ると `sbus_ok` が 0 になる
-- [ ] **SBUS**：スティックを離すと `sbus_stick` が 0、端まで倒すと ±1000 になる (ならなければ `sbus_set_channel_range` で直す)
+- [ ] **SBUS**：スティックを離すと `sbus_stick` が 0、端まで倒すと ±1.0 になる (ならなければ `sbus_set_channel_range` で直す)
 - [ ] **CAN**：2 枚の基板で `can_send` と `can_listen` をして、値が届く。片方の電源を切ると `can_age_ms` が増え続ける
 - [ ] **エンコーダー**：手で 1 回転させると `encoder_turns` がだいたい 1.0 (マイナスなら `encoder_set_reverse`)
 - [ ] **ロボマス**：タイヤを浮かせて、`robomas_set_rpm` に小さい値 (10rpm くらい) を入れると、その速さで回る
@@ -935,7 +979,7 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 | `sbus_init(&sbus, &huart5)` | 2 | `lib_status_t` | UART の DMA 受信を始める。受信が止まっても自動で受信し直す |
 | `sbus_update(&sbus)` | ループ | — | 届いた最新の値を写し取り、受信できているかを判定する。値を読む前に毎回呼ぶ |
 | `sbus_ok(&sbus)` | ループ | true / false | 受信できていれば true。まだ届かない・0.2 秒届かない・送信機を見失ったときは false |
-| `sbus_stick(&sbus, ch)` | ループ | −1000〜+1000 | スティックの値。真ん中で 0。`sbus_ok` が false なら 0 |
+| `sbus_stick(&sbus, ch)` | ループ | −1.0〜+1.0 (`float`) | スティックの値。真ん中で 0。`sbus_ok` が false なら 0 |
 | `sbus_switch3(&sbus, ch)` | ループ | −1 / 0 / +1 | 3 段スイッチ。生の値が大きい方が +1。`sbus_ok` が false なら 0 |
 | `sbus_switch2(&sbus, ch)` | ループ | 0 / 1 | 2 段スイッチ。`sbus_ok` が false なら 0 |
 | `sbus_raw(&sbus, ch)` | ループ | 整数 (ch によって違う) | 届いた数字そのまま。スティックならだいたい 368〜1680、スイッチは段ごとに決まった値で、ch やプロポによって違う。`sbus_ok` が false でも最後に届いた値 |

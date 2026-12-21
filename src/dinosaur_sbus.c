@@ -225,24 +225,24 @@ bool sbus_ok(const sbus_t *s) { return s != NULL && s->ok; }
 
 static bool valid_ch(int ch) { return ch >= 0 && ch < SBUS_CHANNELS; }
 
-int sbus_stick(const sbus_t *s, int ch) {
+float sbus_stick(const sbus_t *s, int ch) {
     if (s == NULL || !valid_ch(ch) || !s->ok) {
-        return 0;
+        return 0.0f;
     }
     int center = s->stick_center[ch];
     int d = (int)s->ch[ch] - center;
     if (d >= -s->deadband[ch] && d <= s->deadband[ch]) {
-        return 0;
+        return 0.0f;
     }
     /* 中立の上下で別々に変換する (上下で幅が違う送信機でも、中立が 0 になるように) */
     int span = d > 0 ? s->stick_max[ch] - center : center - s->stick_min[ch];
-    long v = (long)d * 1000L / span;
-    if (v > 1000L) {
-        v = 1000L;
-    } else if (v < -1000L) {
-        v = -1000L;
+    float v = (float)d / (float)span;
+    if (v > 1.0f) {
+        v = 1.0f;
+    } else if (v < -1.0f) {
+        v = -1.0f;
     }
-    return (int)v;
+    return v;
 }
 
 int sbus_switch3(const sbus_t *s, int ch) {

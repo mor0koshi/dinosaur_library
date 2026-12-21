@@ -242,15 +242,15 @@ static void test_stick_conversion(void) {
     sbus_init(&sbus, &huart5);
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 0), 1000);
-    CHECK_EQ(sbus_stick(&sbus, 1), -1000);
-    CHECK_EQ(sbus_stick(&sbus, 2), 0);  /* 中立 +26 までは 0 */
-    CHECK_EQ(sbus_stick(&sbus, 3), 41); /* 27 * 1000 / 656 */
-    CHECK_EQ(sbus_stick(&sbus, 4), 0);  /* 中立 -26 までは 0 */
-    CHECK_EQ(sbus_stick(&sbus, 5), 1000); /* 範囲の外は頭打ち */
-    CHECK_EQ(sbus_stick(&sbus, 6), -1000);
-    CHECK_EQ(sbus_stick(&sbus, 7), 500); /* 328 * 1000 / 656 */
-    CHECK_EQ(sbus_stick(&sbus, 16), 0);  /* チャンネル番号が範囲外 */
+    CHECK_NEAR(sbus_stick(&sbus, 0), 1.0f, 1e-6);
+    CHECK_NEAR(sbus_stick(&sbus, 1), -1.0f, 1e-6);
+    CHECK(sbus_stick(&sbus, 2) == 0.0f);  /* 中立 +26 までは 0 */
+    CHECK_NEAR(sbus_stick(&sbus, 3), 27.0f / 656.0f, 1e-6);
+    CHECK(sbus_stick(&sbus, 4) == 0.0f);  /* 中立 -26 までは 0 */
+    CHECK_NEAR(sbus_stick(&sbus, 5), 1.0f, 1e-6); /* 範囲の外は頭打ち */
+    CHECK_NEAR(sbus_stick(&sbus, 6), -1.0f, 1e-6);
+    CHECK_NEAR(sbus_stick(&sbus, 7), 0.5f, 1e-6); /* 328 / 656 */
+    CHECK(sbus_stick(&sbus, 16) == 0.0f);  /* チャンネル番号が範囲外 */
 }
 
 static void test_stick_asymmetric_range(void) {
@@ -264,10 +264,10 @@ static void test_stick_asymmetric_range(void) {
     sbus_set_deadband(&sbus, 0);
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 0), 1000);
-    CHECK_EQ(sbus_stick(&sbus, 1), -1000);
-    CHECK_EQ(sbus_stick(&sbus, 3), 0);   /* 中立はちょうど 0 */
-    CHECK_EQ(sbus_stick(&sbus, 2), 499); /* 405 * 1000 / 811 */
+    CHECK_NEAR(sbus_stick(&sbus, 0), 1.0f, 1e-6);
+    CHECK_NEAR(sbus_stick(&sbus, 1), -1.0f, 1e-6);
+    CHECK(sbus_stick(&sbus, 3) == 0.0f);   /* 中立はちょうど 0 */
+    CHECK_NEAR(sbus_stick(&sbus, 2), 405.0f / 811.0f, 1e-6);
 }
 
 static void test_switches(void) {
@@ -301,7 +301,7 @@ static void test_values_are_zero_when_not_ok(void) {
     receive_frame(ch, 0x08, 0); /* フェイルセーフ */
     sbus_update(&sbus);
     CHECK(!sbus_ok(&sbus));
-    CHECK_EQ(sbus_stick(&sbus, 0), 0);
+    CHECK(sbus_stick(&sbus, 0) == 0.0f);
     CHECK_EQ(sbus_switch2(&sbus, 0), 0);
     CHECK_EQ(sbus_switch3(&sbus, 0), 0);
     CHECK_EQ(sbus_raw(&sbus, 0), 1680); /* 生の値はそのまま */
@@ -341,7 +341,7 @@ static void test_other_uart_goes_to_hooks(void) {
 static void test_bad_settings_are_rejected(void) {
     uint16_t ch[16];
     all_channels(ch, 1024);
-    ch[0] = 1352; /* 初期値の範囲なら 500 */
+    ch[0] = 1352; /* 初期値の範囲なら 0.5 */
     ch[1] = 1050; /* 初期値の不感帯 (26) の内側なので 0 */
     sbus_init(&sbus, &huart5);
     sbus_set_stick_range(&sbus, 1000, 500, 1600); /* 最小 < 中立 < 最大 になっていない */
@@ -356,12 +356,12 @@ static void test_bad_settings_are_rejected(void) {
     CHECK_EQ(fake.error_count, 8);
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 0), 500); /* どれも変わっていない */
-    CHECK_EQ(sbus_stick(&sbus, 1), 0);
+    CHECK_NEAR(sbus_stick(&sbus, 0), 0.5f, 1e-6); /* どれも変わっていない */
+    CHECK(sbus_stick(&sbus, 1) == 0.0f);
     CHECK_EQ(sbus_init(NULL, &huart5), LIB_ERR_PARAM);
     sbus_update(NULL);
     CHECK(!sbus_ok(NULL));
-    CHECK_EQ(sbus_stick(NULL, 0), 0);
+    CHECK(sbus_stick(NULL, 0) == 0.0f);
     CHECK_EQ(sbus_raw(NULL, 0), 0);
     CHECK_EQ(sbus_frame_count(NULL), 0);
     sbus_set_channel_range(NULL, 0, 368, 1024, 1680);
@@ -379,23 +379,23 @@ static void test_channel_range_fixes_one_stick(void) {
     ch[1] = 1100;
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 0), 115); /* ほかの ch は初期値のまま: 76 * 1000 / 656 */
-    CHECK_EQ(sbus_stick(&sbus, 1), 107); /* ch1 は直した値で: 60 * 1000 / 560 */
+    CHECK_NEAR(sbus_stick(&sbus, 0), 76.0f / 656.0f, 1e-6); /* ほかの ch は初期値のまま: 76 / 656 */
+    CHECK_NEAR(sbus_stick(&sbus, 1), 60.0f / 560.0f, 1e-6); /* ch1 は直した値で: 60 / 560 */
 
     ch[1] = 1040;
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 1), 0); /* ずれた中立がちょうど 0 */
+    CHECK(sbus_stick(&sbus, 1) == 0.0f); /* ずれた中立がちょうど 0 */
 
     ch[1] = 1600;
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 1), 1000); /* 端まで倒せば ±1000 になる */
+    CHECK_NEAR(sbus_stick(&sbus, 1), 1.0f, 1e-6); /* 端まで倒せば ±1.0 になる */
 
     ch[1] = 400;
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 1), -1000);
+    CHECK_NEAR(sbus_stick(&sbus, 1), -1.0f, 1e-6);
 }
 
 /* スイッチの境目も、その ch の範囲から決まる */
@@ -427,8 +427,8 @@ static void test_channel_deadband(void) {
     sbus_set_channel_deadband(&sbus, 3, 60);
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 3), 0);
-    CHECK_EQ(sbus_stick(&sbus, 0), 76); /* ほかの ch は 26 のまま: 50 * 1000 / 656 */
+    CHECK(sbus_stick(&sbus, 3) == 0.0f);
+    CHECK_NEAR(sbus_stick(&sbus, 0), 50.0f / 656.0f, 1e-6); /* ほかの ch は 26 のまま: 50 / 656 */
 }
 
 /* 全体の設定 (sbus_set_stick_range / sbus_set_deadband) は全部の ch を上書きする。ch ごとの設定はそのあとに書く */
@@ -444,8 +444,8 @@ static void test_global_settings_overwrite_all_channels(void) {
     ch[1] = 1500;
     receive_frame(ch, 0, 0);
     sbus_update(&sbus);
-    CHECK_EQ(sbus_stick(&sbus, 0), 500); /* 400 * 1000 / 800 */
-    CHECK_EQ(sbus_stick(&sbus, 1), 500);
+    CHECK_NEAR(sbus_stick(&sbus, 0), 0.5f, 1e-6); /* 400 / 800 */
+    CHECK_NEAR(sbus_stick(&sbus, 1), 0.5f, 1e-6);
 }
 
 /* 講習 04 のコードで、自分のバッファに受信を始めていた。止めて、ライブラリのバッファで受信し直す */
