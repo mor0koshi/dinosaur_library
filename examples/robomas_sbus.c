@@ -6,8 +6,9 @@
  *   - UART5: 100000bps、9bit (偶数パリティ)、ストップビット 2、RX 反転 (F7)、RX の DMA (Normal)、UART5 の割り込みをオン
  *   - ESC: M3508 を ID 1、M2006 を ID 5 に設定しておく
  *
- * main.c の USER CODE BEGIN 2 で example_robomas_sbus_init() を 1 回、
- * while (1) の中で example_robomas_sbus_loop() を呼ぶ。
+ * loop.c の setup() で example_robomas_sbus_init() を 1 回、
+ * loop() の中で example_robomas_sbus_loop() を呼ぶ (main.c には何も書かない)。
+ * loop.h に void example_robomas_sbus_init(void); と void example_robomas_sbus_loop(void); を足しておく。
  */
 #include "dinosaur_library.h"
 

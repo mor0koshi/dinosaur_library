@@ -2,13 +2,13 @@
 
 STM32 のロボット用ライブラリです。ライブラリというのは、よく使う処理をまとめた「部品集」のことです。
 プロポの受信 (SBUS)、エンコーダー、CAN 通信、ロボマスモーター (M3508 / M2006) を、
-**最初に `init` を 1 回呼んで、ループで `update` を呼ぶだけ**で使えるようにします。
+**`setup()` で `init` を 1 回呼んで、`loop()` で `update` を呼ぶだけ**で使えるようにします。
 
 たとえば、プロポのスティックの値を読むのはこれだけです。自分で書くと 60 行くらいかかる処理です。
 
 ```c
-sbus_init(&sbus, &huart5);        // 最初に 1 回：受信を始める
-sbus_update(&sbus);               // ループで毎回：最新の値を写し取る
+sbus_init(&sbus, &huart5);        // setup() で 1 回：受信を始める
+sbus_update(&sbus);               // loop() で毎回：最新の値を写し取る
 float ly = sbus_stick(&sbus, 1);  // スティックの値 (-1.0〜+1.0)
 ```
 
@@ -45,7 +45,7 @@ float ly = sbus_stick(&sbus, 1);  // スティックの値 (-1.0〜+1.0)
 | **`&`** (アンド) | 入れ物の「場所」(アドレス) を渡す印 | `sbus_init(&sbus, &huart5)` |
 | **ポインタ `*`** | 場所を覚えておく変数 | `robomas_motor_t *wheel` |
 | **`true` / `false`** | 「正しい」「正しくない」。数字にすると 1 と 0 | `sbus_ok(&sbus)` の答え |
-| **init / update** | init は最初に 1 回だけやる準備。update はループで毎回やる更新 | どの部品も同じ形 |
+| **init / update** | init は最初に 1 回だけやる準備 (`setup()` に書く)。update は何回もやる更新 (`loop()` に書く) | どの部品も同じ形 |
 | **割り込み** | 何か起きたとき (データが届いたなど)、今の仕事を中断して呼ばれる関数 | 受信はライブラリが割り込みで自動でやる |
 | **HAL** | ST が用意した、マイコンを動かすための関数の集まり | `HAL_Delay(100)` など |
 | **ハンドル** | CubeMX が作る、周辺機能 (UART・CAN・タイマー) の名前 | `huart5` (UART5)、`hcan1` (CAN1)、`htim4` (TIM4) |
@@ -115,12 +115,16 @@ C:\STM32_Projects\
 
 ## 準備 2：プロジェクトに組み込む
 
-CubeMX で作ったプロジェクトに、3 か所書き足します。
-下のスクリプトを使えば、自動でもできます (Windows でも Linux でも使えます)。
+CubeMX で作ったプロジェクトに、ライブラリと、自分のプログラムを書くファイル (`loop.c`) を組み込みます。
+下のスクリプトを使えば、自動でできます (Windows でも Linux でも使えます)。
+
+このライブラリでは、**自分のプログラムは全部 `loop.c` に書きます。`main.c` には、スクリプトが足す行のほかは何も書きません。**
+`main.c` は CubeMX が作り直すファイルなので、自分のコードを混ぜないほうが、CubeMX の設定を変えても安心です。
 
 ### 自動でやる
 
 CubeMX で Toolchain を **CMake** にしてコードを生成したら、VS Code のターミナルを開きます。
+(生成する前に「[loop.c から huart5 や htim4 を使う](#loopc-から-huart5-や-htim4-を使う)」の設定もオンにしておくのがおすすめです)
 プロジェクトのフォルダにいることを確かめてから、次を 1 回実行します。
 
 **Windows** (PowerShell でもコマンドプロンプトでも同じ):
@@ -146,14 +150,64 @@ bash ../dinosaur_library/tools/stm32_init.sh
 
 自動でやった人は ③ に進んでください (④ はもう済んでいます)。手でやる人は ① から読みます。
 
-### ① CMakeLists.txt に 2 行足す
+### loop.c から huart5 や htim4 を使う
 
-プロジェクトのいちばん上の階層にある `CMakeLists.txt` を開いて、「← この行を足す」の 2 行を足します。ほかの行はそのままです。
+スクリプトで作った `loop.c` にプログラムを書くときは、`huart5`・`hcan1`・`htim4` などのハンドルを `loop.c` から使えるようにする必要があります。
+やり方は、CubeMX の次の設定がオンかオフかで変わります。
+
+**Project Manager** タブ → **Code Generator** → 「**Generate peripheral initialization as a pair of '.c/.h' files per peripheral**」
+
+| 設定 | ハンドルが作られる場所 | `loop.c` に書くこと |
+|---|---|---|
+| **オン** (おすすめ) | `usart.c`・`can.c`・`tim.c` など、周辺機能ごとのファイル | `#include "usart.h"` のように、使う周辺機能のヘッダーを include するだけ |
+| **オフ** (CubeMX の最初の状態) | `main.c` の中だけ | 使うハンドルを 1 つずつ `extern` で書く |
+
+**オンのとき** (`loop.c` の上のほう):
+
+```c
+#include "loop.h"
+#include "usart.h"   // huart5 (UART も USART も usart.h)
+#include "can.h"     // hcan1
+#include "tim.h"     // htim4
+```
+
+**オフのとき** (`loop.c` の上のほう):
+
+```c
+#include "loop.h"
+
+extern UART_HandleTypeDef huart5;
+extern CAN_HandleTypeDef hcan1;
+extern TIM_HandleTypeDef htim4;
+```
+
+`extern` は「この名前の変数は、ほかのファイル (ここでは main.c) で作ってあるよ」という印です。
+書かずに使うと「`huart5` undeclared」というビルドエラーになります。
+
+> [!NOTE]
+> オンにすると、周辺機能を増やしたときも include を 1 行足すだけで済むので、おすすめです。
+> 新しいプロジェクトなら、最初に「GENERATE CODE」を押す前にオンにしておきます。
+
+> [!WARNING]
+> もう書き進めたプロジェクトで途中から切り替えると、`main.c` にあった `MX_USART2_UART_Init` などが別のファイルに移ります。
+> その関数の中の `USER CODE` に書いたものが消えることがあるので、切り替える前にコミットしておいてください。
+
+### ① CMakeLists.txt に 3 行足す
+
+プロジェクトのいちばん上の階層にある `CMakeLists.txt` を開いて、「← この行を足す」の 3 行を足します。ほかの行はそのままです。
 
 ```cmake
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 add_subdirectory(../dinosaur_library dinosaur_library)    # ← この行を足す
+
+# (このあいだの行はそのまま)
+
+# Add sources to executable
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+    # Add user sources here
+    Core/Src/loop.c                                        # ← この行を足す
+)
 
 # (このあいだの行はそのまま)
 
@@ -169,23 +223,65 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 | 足した行 | 意味 |
 |---|---|
 | `add_subdirectory(../dinosaur_library dinosaur_library)` | 「1 つ上のフォルダにある dinosaur_library もいっしょにビルドして」。`../` は 1 つ上の階層のこと。だからライブラリはプロジェクトの隣に置く |
+| `Core/Src/loop.c` (target_sources の中) | 自分のプログラムを書く `loop.c` も、いっしょにビルドする |
 | `dinosaur_library` (target_link_libraries の中) | できあがったライブラリを、自分のプログラムにつなげる |
 
 ライブラリは、あなたのプロジェクトと同じ設定 (マイコンの種類など) でビルドされます。だから F446RE でも F767ZI でも同じものが使えます。
 CubeMX で使っていない機能 (たとえば CAN) の部品は、自動でビルドから外れます。
 
 > [!NOTE]
-> `CMakeLists.txt` は、CubeMX が最初の 1 回だけ作るファイルです。あとから CubeMX で「GENERATE CODE」を押しても上書きされないので、足した 2 行は消えません。
+> `CMakeLists.txt` は、CubeMX が最初の 1 回だけ作るファイルです。あとから CubeMX で「GENERATE CODE」を押しても上書きされないので、足した 3 行は消えません。
 
-### ② main.c で include する
+### ② loop.h と loop.c を作って、main.c に 3 行足す
 
-`main.c` の `USER CODE BEGIN Includes` の中に書きます。これ 1 行で、全部の部品が使えるようになります。
+`Core/Inc/loop.h` を作ります。`dinosaur_library.h` をここで include するので、`loop.c` から全部の部品が使えます。
+
+```c
+#ifndef LOOP_H
+#define LOOP_H
+
+#include "main.h"
+#include "dinosaur_library.h"
+
+void setup(void);
+void loop(void);
+
+#endif
+```
+
+`Core/Src/loop.c` を作ります。中身は「[準備 3：loop.c に書く](#準備-3loopc-に書く)」で書きます。
+
+```c
+#include "loop.h"
+
+void setup(void)
+{
+}
+
+void loop(void)
+{
+}
+```
+
+`main.c` には、次の 3 行だけを足します。どれも `USER CODE` の中なので、CubeMX で作り直しても消えません。
 
 ```c
 /* USER CODE BEGIN Includes */
-#include <stdio.h>                 // printf を使うため (講習 02)
-#include "dinosaur_library.h"     // ライブラリを使うため
+#include "loop.h"                 // ← この行を足す
 /* USER CODE END Includes */
+```
+
+```c
+  /* USER CODE BEGIN 2 */
+  setup();                        // ← この行を足す (CubeMX の初期化のあとに 1 回)
+  /* USER CODE END 2 */
+```
+
+```c
+    /* USER CODE BEGIN 3 */
+    loop();                       // ← この行を足す (while (1) の中で何回も)
+  }
+  /* USER CODE END 3 */
 ```
 
 ### ③ ビルドして確かめる
@@ -228,57 +324,107 @@ printf("ly=%d\r\n", (int)(sbus_stick(&sbus, 1) * 1000));   // 0.5 なら 500 と
 
 ---
 
-## 準備 3：main.c のどこに書くか
+## 準備 3：loop.c に書く
 
-CubeMX で作った `main.c` には、`/* USER CODE BEGIN ○○ */` と `/* USER CODE END ○○ */` で囲まれた場所がいくつかあります。
-**自分のコードは、必ずこの BEGIN と END のあいだに書きます** (それ以外の場所は、CubeMX で作り直すと消えます)。
+スクリプト (または ②) で `main.c` に足した行によって、`loop.c` の 2 つの関数が次のように呼ばれます。Arduino と同じ形です。
+
+| 関数 | いつ呼ばれるか | 書くこと |
+|---|---|---|
+| `setup()` | CubeMX の初期化 (`MX_◯◯_Init()`) が終わったあとに **1 回だけ** | 部品の `init`、PWM の開始、ゲインなどの設定 |
+| `loop()` | そのあと **何回も** (`while (1)` の中から) | 部品の `update`、値を読む、モーターに指示する |
 
 ライブラリを使うときは、どの部品でも次の 3 か所に書きます。
 
 | 書く場所 | 書くこと | 例 |
 |---|---|---|
-| `USER CODE BEGIN PV` | 部品の入れ物 (変数) を作る | `sbus_t sbus;` |
-| `USER CODE BEGIN 2` | `init` を 1 回だけ呼ぶ | `sbus_init(&sbus, &huart5);` |
-| `while (1)` の中 (`USER CODE BEGIN WHILE` のあたり) | `update` を呼んでから値を読む | `sbus_update(&sbus);` |
+| `loop.c` の上のほう (関数の外) | include と、部品の入れ物 (変数) | `static sbus_t sbus;` |
+| `setup()` の中 | `init` を 1 回だけ呼ぶ | `sbus_init(&sbus, &huart5);` |
+| `loop()` の中 | `update` を呼んでから値を読む | `sbus_update(&sbus);` |
 
-全体の形はこうなります (CubeMX が作った部分は省略しています)。
+`loop.c` の全体の形はこうなります。(`huart2` に printf を出して、`huart5` で SBUS を受信する例です)
 
 ```c
-/* USER CODE BEGIN PV */
-sbus_t sbus;                          // ① 入れ物を作る (関数の外なので、どこからでも使える)
-/* USER CODE END PV */
+#include "loop.h"          // dinosaur_library.h も、この中で include されている
+#include <stdio.h>         // printf を使うため
+#include "usart.h"         // huart2・huart5 を使うため (CubeMX の設定がオフなら、かわりに extern を書く)
 
-int main(void)
+static sbus_t sbus;        // ① 入れ物は関数の外に作る
+
+// printf の文字を UART2 に送る (講習 02 の _write の代わり)
+int __io_putchar(int ch)
 {
-  HAL_Init();
-  SystemClock_Config();
-  MX_GPIO_Init();
-  MX_DMA_Init();                      // CubeMX が作った初期化。ここでピンや UART が使えるようになる
-  MX_UART5_Init();
-  /* USER CODE BEGIN 2 */
-  sbus_init(&sbus, &huart5);          // ② init は 1 回だけ。CubeMX の初期化のあとに呼ぶ
-  /* USER CODE END 2 */
+  HAL_UART_Transmit(&huart2, (uint8_t *)&ch, 1, 10);
+  return ch;
+}
 
-  /* USER CODE BEGIN WHILE */
-  while (1)
-  {
-    sbus_update(&sbus);               // ③ ループで毎回 update
-    float ly = sbus_stick(&sbus, 1);  //    そのあとで値を読む
-    printf("ly=%.3f\r\n", ly);       //    小数を表示するには準備 2 の ④ が必要
-    HAL_Delay(100);
-    /* USER CODE END WHILE */
-    /* USER CODE BEGIN 3 */
-  }
-  /* USER CODE END 3 */
+void setup(void)
+{
+  sbus_init(&sbus, &huart5);          // ② init は setup で 1 回だけ
+}
+
+void loop(void)
+{
+  sbus_update(&sbus);                 // ③ loop で毎回 update
+  float ly = sbus_stick(&sbus, 1);    //    そのあとで値を読む
+  printf("ly=%.3f\r\n", ly);          //    小数を表示するには準備 2 の ④ が必要
+  HAL_Delay(100);
 }
 ```
 
+| 書いたもの | 意味 |
+|---|---|
+| `static sbus_t sbus;` | 関数の外に作った入れ物は、プログラムが動いているあいだずっと残る。`static` を付けると「この `loop.c` の中だけで使う名前」になり、ほかのファイルの同じ名前とぶつからない |
+| `int __io_putchar(int ch)` | printf が 1 文字ずつ呼ぶ関数。ここで UART2 に送るので、printf の文字がシリアルモニターに出る。講習 02 で `main.c` に `_write` を書いていたら、それは消してこちらにする |
+
 > [!IMPORTANT]
-> - `init` を `while (1)` の中に書かないでください。毎回やり直しになって、正しく動きません
+> - `init` を `loop()` の中に書かないでください。毎回やり直しになって、正しく動きません
 > - `update` を呼び忘れると、値がずっと変わりません
-> - `init` は、CubeMX が作った初期化 (`MX_◯◯_Init()`) より**あと** (`USER CODE BEGIN 2`) に書きます。先に呼ぶと、UART などがまだ準備できていません
-> - 入れ物 (`sbus_t sbus;` など) は、必ず**関数の外** (`USER CODE BEGIN PV`) に書きます。
->   自分で作った関数の中に書くと、その関数が終わったときに入れ物が消えて、割り込みが消えた場所に書き込んでしまいます
+> - 入れ物 (`sbus_t sbus;` など) は、必ず**関数の外**に書きます。
+>   `setup()` の中に書くと、`setup()` が終わったときに入れ物が消えて、割り込みが消えた場所に書き込んでしまいます
+> - `loop()` の中で作った変数は、`loop()` が終わるたびに消えて、次はまた最初の値から始まります。
+>   「前の時刻」「前のスイッチの状態」のように**次の回まで覚えておきたいもの**は、関数の外に作るか、`static` を付けます
+
+### 時間を測って、ときどきやる
+
+`loop()` の中で `HAL_Delay(100)` を使うと、その 100ms のあいだ、ほかのことが全部止まります。
+SBUS を読むだけなら大丈夫ですが、**ロボマス (1ms ごとに `robomas_update`) を使うときは `HAL_Delay` を使いません**。
+かわりに、`HAL_GetTick()` (起動してからのミリ秒) で時間を測って、「100ms たったときだけ表示する」のように書きます。
+
+```c
+static uint32_t last_print = 0;               // 前に表示した時刻 (関数の外なので、次の回まで覚えている)
+
+void loop(void)
+{
+  robomas_update(&rm);                        // これは毎回
+
+  if (HAL_GetTick() - last_print >= 100) {    // 100ms たったら
+    last_print = HAL_GetTick();
+    printf("rpm=%d\r\n", (int)robomas_rpm(wheel));
+  }
+}
+```
+
+### 自分の関数を作る
+
+動きをまとめた関数 (アームを決まった角度にする、など) も `loop.c` に書きます。
+`setup()` や `loop()` より**上**に書けば、そのまま呼べます。
+
+```c
+static void arm_up(void)                       // static：この loop.c の中だけで使う関数
+{
+  robomas_set_angle(joint, 90.0f);
+}
+
+void loop(void)
+{
+  if (sbus_switch2(&sbus, 4) == 1) {
+    arm_up();
+  }
+}
+```
+
+ほかのファイルからも呼びたいときは、`static` を付けずに書いて、`loop.h` の `void loop(void);` の下に `void arm_up(void);` を足します。
+
 
 ---
 
@@ -302,15 +448,17 @@ int main(void)
 
 ### いちばん簡単な例
 
+`loop.c` に書きます (上の `#include` と `__io_putchar` は「[準備 3](#準備-3loopc-に書く)」のとおり)。
+
 ```c
-/* USER CODE BEGIN PV */
-sbus_t sbus;                            // SBUS 用の入れ物
+static sbus_t sbus;                     // SBUS 用の入れ物 (関数の外)
 
-/* USER CODE BEGIN 2 */
-sbus_init(&sbus, &huart5);              // 受信を始める
+void setup(void)
+{
+  sbus_init(&sbus, &huart5);            // 受信を始める
+}
 
-/* USER CODE BEGIN WHILE */
-while (1)
+void loop(void)
 {
   sbus_update(&sbus);                   // 最新の値を写し取る
   printf("ok=%d  stick=%6.3f  sw=%2d  raw=%4d\r\n",
@@ -319,6 +467,7 @@ while (1)
          sbus_switch3(&sbus, 4),        // 3 段スイッチ (-1 / 0 / +1)
          sbus_raw(&sbus, 1));           // 生の値 (スティックならだいたい 368〜1680)
   HAL_Delay(100);
+}
 ```
 
 シリアルモニターに `ok=1` と出て、スティックを動かすと `stick` が −1.000〜+1.000 のあいだで変われば成功です。
@@ -372,7 +521,7 @@ while (1)
 前の値を覚えておく変数は、**`sbus_ok` が 1 のときだけ**書き換えます。こうすると、電波が切れている間の 0 を「OFF にした」と数えません。
 
 ```c
-static int prev_sw = 0;                     // 前のスイッチの状態 (static なので、ループを回っても値が消えない)
+static int prev_sw = 0;                     // 前のスイッチの状態 (static なので、loop() が終わっても値が消えない)
 if (sbus_ok(&sbus)) {                       // 受信できているときだけ
   int sw = sbus_switch2(&sbus, 4);          // 今のスイッチ (CH5)
   if (sw == 1 && prev_sw == 0) {
@@ -385,7 +534,7 @@ if (sbus_ok(&sbus)) {                       // 受信できているときだけ
 ### 送信機に合わせる
 
 最初は Futaba のプロポの値 (いちばん小さい値 368・真ん中 1024・いちばん大きい値 1680) になっています。
-`sbus_raw` で見た値が違うときは、`sbus_init` のすぐあとに書き足します。
+`sbus_raw` で見た値が違うときは、`setup()` の中の `sbus_init` のすぐあとに書き足します。
 
 ```c
 sbus_init(&sbus, &huart5);
@@ -417,7 +566,7 @@ HAL_Delay(100);
 **② 3 つの値をメモする。** スティックを離したとき (真ん中) と、両側の端まで倒したときの値を読みます。
 端の 2 つは、小さい方が「最小」、大きい方が「最大」です。たとえば「真ん中 1040、最小 400、最大 1600」だったとします。
 
-**③ `sbus_init` のすぐあとに書く。**
+**③ `setup()` の中の `sbus_init` のすぐあとに書く。**
 
 ```c
 sbus_init(&sbus, &huart5);
@@ -461,8 +610,9 @@ int v = (int)(sbus_stick(&sbus, 1) * 255.0f);   // 0.5 なら 127 (小数点以�
 | 書いたコード | どうなる | 直し方 |
 |---|---|---|
 | `sbus_init(sbus, huart5);` | ビルドエラー | `&` を付ける：`sbus_init(&sbus, &huart5);` |
-| `sbus_update` を書いていない | 値がずっと 0 のまま | ループの中で毎回呼ぶ |
-| `sbus_init` を `while` の中に書いた | ほとんど受信できない | `USER CODE BEGIN 2` に移す |
+| `sbus_update` を書いていない | 値がずっと 0 のまま | `loop()` の中で毎回呼ぶ |
+| `sbus_init` を `loop()` の中に書いた | ほとんど受信できない | `setup()` に移す |
+| `sbus_t sbus;` を `setup()` の中に書いた | 動かない・ほかの変数が勝手に変わる | 関数の外に書く |
 | `int ly = sbus_stick(&sbus, 1);` | 端まで倒したとき以外、ずっと 0 | 入れ物を `float` にする：`float ly = sbus_stick(&sbus, 1);` |
 | `printf("%f", ly)` | 何も表示されない | 「[④ printf で小数を表示できるようにする](#④-printf-で小数を表示できるようにする)」の 1 行を足す |
 | `sbus_stick(&sbus, 2)` で CH2 を読もうとした | 1 つ隣のチャンネルが読める | 番号は 0 から：CH2 は `1` |
@@ -482,17 +632,19 @@ int v = (int)(sbus_stick(&sbus, 1) * 255.0f);   // 0.5 なら 127 (小数点以�
 
 ### いちばん簡単な例
 
+`loop.c` に書きます (`htim4` を使うので、`#include "tim.h"` も書きます)。
+
 ```c
-/* USER CODE BEGIN PV */
-encoder_t enc;                                // エンコーダー用の入れ物
+static encoder_t enc;                         // エンコーダー用の入れ物
+static uint32_t last = 0;                     // 前に update した時刻
+static uint32_t last_print = 0;               // 前に表示した時刻
 
-/* USER CODE BEGIN 2 */
-encoder_init(&enc, &htim4, 2048 * 4);         // 1 回転のカウント数 = PPR × 4
+void setup(void)
+{
+  encoder_init(&enc, &htim4, 2048 * 4);       // 1 回転のカウント数 = PPR × 4
+}
 
-/* USER CODE BEGIN WHILE */
-uint32_t last = 0;                            // 前に update した時刻
-uint32_t last_print = 0;                      // 前に表示した時刻
-while (1)
+void loop(void)
 {
   if (HAL_GetTick() - last >= 20) {           // 20ms たったら
     last = HAL_GetTick();
@@ -502,6 +654,7 @@ while (1)
     last_print = HAL_GetTick();
     printf("rpm=%5d  count=%ld\r\n", (int)encoder_rpm(&enc), (long)encoder_count(&enc));
   }
+}
 ```
 
 ### 1 行ずつの説明
@@ -545,18 +698,20 @@ while (1)
 
 ### いちばん簡単な例 (1 枚の Loopback で、送ったものを自分で受け取る)
 
+`loop.c` に書きます (`hcan1` を使うので、`#include "can.h"` も書きます)。
+
 ```c
-/* USER CODE BEGIN PV */
-can_t can1;                           // CAN1 用の入れ物
-can_box_t box;                        // 受け取ったデータをしまっておく箱
+static can_t can1;                    // CAN1 用の入れ物
+static can_box_t box;                 // 受け取ったデータをしまっておく箱
+static int16_t count = 0;             // 送る数 (次の回まで覚えておくので関数の外)
 
-/* USER CODE BEGIN 2 */
-can_init(&can1, &hcan1);              // CAN を使えるようにする (フィルタ・開始・割り込み)
-can_listen(&can1, 0x001, &box);       // ID 0x001 が届いたら box にしまう
+void setup(void)
+{
+  can_init(&can1, &hcan1);            // CAN を使えるようにする (フィルタ・開始・割り込み)
+  can_listen(&can1, 0x001, &box);     // ID 0x001 が届いたら box にしまう
+}
 
-/* USER CODE BEGIN WHILE */
-int16_t count = 0;
-while (1)
+void loop(void)
 {
   uint8_t r[8];                       // 受け取ったデータを入れる 8 バイト
   if (can_read(&box, r)) {            // 新しく届いていたら
@@ -568,6 +723,7 @@ while (1)
   count++;
   can_send(&can1, 0x001, d, 8);       // ID 0x001 で 8 バイト送る
   HAL_Delay(500);
+}
 ```
 
 `recv 0`、`recv 1`、`recv 2`… と 1 ずつ増えていけば成功です。
@@ -628,27 +784,35 @@ if (can_age_ms(&box) > 100) {      // 最後に届いてから 100ms 以上た�
 (0〜3 バイト目：カウントの合計、4〜7 バイト目：rpm) で送ります。
 
 ```c
-// 送る側 (エンコーダーの基板)：10ms ごとに
-if (HAL_GetTick() - last >= 10) {
-  last = HAL_GetTick();
-  encoder_update(&enc);
-  encoder_can_send(&can1, 0x300, &enc);      // ID 0x300 で送る
+// 送る側 (エンコーダーの基板) の loop()：10ms ごとに
+// (enc・can1・last は関数の外に作り、setup() で encoder_init と can_init をしておく)
+void loop(void)
+{
+  if (HAL_GetTick() - last >= 10) {
+    last = HAL_GetTick();
+    encoder_update(&enc);
+    encoder_can_send(&can1, 0x300, &enc);    // ID 0x300 で送る
+  }
 }
 ```
 
 ```c
 // 受け取る側
-/* USER CODE BEGIN PV */
-encoder_can_rx_t wheel;                      // 受け取った値の入れ物
+static can_t can1;
+static encoder_can_rx_t wheel;               // 受け取った値の入れ物
 
-/* USER CODE BEGIN 2 */
-can_init(&can1, &hcan1);
-encoder_can_listen(&can1, 0x300, &wheel);    // ID 0x300 を受け取る
+void setup(void)
+{
+  can_init(&can1, &hcan1);
+  encoder_can_listen(&can1, 0x300, &wheel);  // ID 0x300 を受け取る
+}
 
-/* USER CODE BEGIN WHILE */
-float rpm = encoder_can_rpm(&wheel);         // 送られてきた rpm
-if (encoder_can_age_ms(&wheel) > 100) {      // 100ms 届かなければ
-  // 線が抜けたとみなしてモーターを止める
+void loop(void)
+{
+  float rpm = encoder_can_rpm(&wheel);       // 送られてきた rpm
+  if (encoder_can_age_ms(&wheel) > 100) {    // 100ms 届かなければ
+    // 線が抜けたとみなしてモーターを止める
+  }
 }
 ```
 
@@ -668,34 +832,37 @@ DJI の RoboMaster のモーターは、専用のドライバ (ESC：M3508 な�
 
 ### プロポで M3508 を回す例
 
+`loop.c` に書きます (`hcan1`・`huart5` を使うので、`#include "can.h"` と `#include "usart.h"` も書きます)。
+
 ```c
-/* USER CODE BEGIN PV */
-can_t can1;
-sbus_t sbus;
-robomas_t rm;                                  // ロボマス全体の入れ物 (CAN 1 本に 1 つ)
-robomas_motor_t *wheel;                        // モーター 1 台の場所を覚えておく
+static can_t can1;
+static sbus_t sbus;
+static robomas_t rm;                           // ロボマス全体の入れ物 (CAN 1 本に 1 つ)
+static robomas_motor_t *wheel;                 // モーター 1 台の場所を覚えておく
 
-/* USER CODE BEGIN 2 */
-can_init(&can1, &hcan1);
-sbus_init(&sbus, &huart5);
-robomas_init(&rm, &can1);                      // ロボマスの受信を始める
-wheel = robomas_add(&rm, ROBOMAS_M3508, 1);    // M3508 を ESC の ID 1 で登録
-
-/* USER CODE BEGIN WHILE */
-uint32_t last = 0;
-while (1)
+void setup(void)
 {
-  if (HAL_GetTick() != last) {                 // 1ms に 1 回
-    last = HAL_GetTick();
-    sbus_update(&sbus);
-    if (!sbus_ok(&sbus)) {                     // 受信できていなければ
-      robomas_stop_all(&rm);                   //   全部止める
-    } else {                                   // 受信できていれば
-      robomas_set_rpm(wheel, sbus_stick(&sbus, 1) * 300.0f); // スティックで ±300rpm
-    }
-    robomas_update(&rm);                       // 止めているときも、毎回必ず呼ぶ
+  can_init(&can1, &hcan1);
+  sbus_init(&sbus, &huart5);
+  robomas_init(&rm, &can1);                    // ロボマスの受信を始める
+  wheel = robomas_add(&rm, ROBOMAS_M3508, 1);  // M3508 を ESC の ID 1 で登録
+}
+
+void loop(void)
+{
+  sbus_update(&sbus);
+  if (!sbus_ok(&sbus)) {                       // 受信できていなければ
+    robomas_stop_all(&rm);                     //   全部止める
+  } else {                                     // 受信できていれば
+    robomas_set_rpm(wheel, sbus_stick(&sbus, 1) * 300.0f); // スティックで ±300rpm
   }
+  robomas_update(&rm);                         // 止めているときも、毎回必ず呼ぶ
+}
 ```
+
+`loop()` は 1ms より速く何回も呼ばれますが、`robomas_update` は 1ms に 1 回だけ計算して送るので、そのまま毎回呼んで大丈夫です。
+**`loop()` の中に `HAL_Delay` を書かないでください。** そのあいだ `robomas_update` が呼ばれず、モーターの制御が止まります
+(表示をときどきにしたいときは「[時間を測って、ときどきやる](#時間を測ってときどきやる)」)。
 
 ### 1 行ずつの説明
 
@@ -704,7 +871,7 @@ while (1)
 | `robomas_init(&rm, &can1);` | ESC からの返事 (角度・回転数) を受け取り始める。`can_init` のあとに呼ぶ (先に呼ぶと `LIB_ERR_PARAM`) |
 | `robomas_add(&rm, ROBOMAS_M3508, 1)` | モーターを登録して、その場所を返す。種類は `ROBOMAS_M3508` か `ROBOMAS_M2006`。ID が 1〜8 以外・同じ ID を 2 回登録・`robomas_init` より先に呼んだときは NULL (失敗) |
 | `robomas_set_rpm(wheel, 回転数)` | 「この回転数で回って」と指示する。単位は出力軸 (ギアの先) の rpm |
-| `robomas_update(&rm);` | 登録した全部のモーターについて、指示に近づけるための電流を計算して ESC に送る。**1ms ごとに 1 回**呼ぶ。同じ 1ms のあいだに何回呼んでも、計算して送るのは 1 回だけ |
+| `robomas_update(&rm);` | 登録した全部のモーターについて、指示に近づけるための電流を計算して ESC に送る。**`loop()` で毎回**呼ぶ。同じ 1ms のあいだに何回呼んでも、計算して送るのは 1 回だけ |
 | `robomas_stop_all(&rm);` | 全部のモーターを止める (電流 0)。実際に送るのは次の `robomas_update` なので、止めているあいだも update は呼び続ける |
 
 > [!WARNING]
@@ -737,7 +904,7 @@ while (1)
 - CAN の線が抜けたり ESC の電源が落ちたりしているあいだにモーターが回ると、その分は数えられません。
   そのあいだにローター (モーターの中の軸) が半回転より多く回ると、**ローター何回転ぶんでも角度がずれることがあります**。
   そういうことがあったら、`robomas_reset_angle` で原点を取り直してください
-- `robomas_update` は、メインループからでも、タイマー割り込みの中からでも呼べます
+- `robomas_update` は、`loop()` からでも、タイマー割り込みの中からでも呼べます
 - `robomas_update` を 1ms を待たずに何回も呼んでも、送るのは 1ms に 1 回だけです。
   毎回送ると、指令のデータが CAN を埋めて ESC からの返事が届かなくなり、全部のモーターが止まってしまうためです
 
@@ -748,7 +915,7 @@ while (1)
 `robomas_set_accel_limit` で「1 秒あたり何 rpm まで速さを変えてよいか」を決めると、目標に向かって少しずつ速さを変えます。
 
 ```c
-/* USER CODE BEGIN 2 */
+// setup() の中 (robomas_add のあと)
 wheel = robomas_add(&rm, ROBOMAS_M3508, 1);
 robomas_set_accel_limit(wheel, 600.0f);       // 1 秒で 600rpm まで (0 → 300rpm に 0.5 秒かけて上がる)
 ```
@@ -765,7 +932,7 @@ robomas_set_accel_limit(wheel, 600.0f);       // 1 秒で 600rpm まで (0 → 3
 どの指示 (`robomas_set_rpm`・`robomas_set_angle`・`robomas_set_current`) でも、送る電流はこの値で止まります。
 
 ```c
-/* USER CODE BEGIN 2 */
+// setup() の中 (robomas_add のあと)
 arm = robomas_add(&rm, ROBOMAS_M2006, 5);
 robomas_set_current_limit(arm, 3000);         // M2006 を約 3A まで (アームを壁にぶつけても、力が出すぎない)
 ```
@@ -802,7 +969,7 @@ robomas_set_current_limit(arm, 3000);         // M2006 を約 3A まで (アー�
 | M2006 | 1.5 / 0.08 / 0 (確認済み) | 5000 | 2.0 / 0 / 0 (仮) | 100 |
 
 ```c
-/* USER CODE BEGIN 2 (robomas_add のあと) */
+// setup() の中 (robomas_add のあと)
 robomas_set_speed_pid(wheel, 1.5f, 0.08f, 0.0f);      // 速度：kp, ki, kd
 robomas_set_angle_pid(arm, 2.0f, 0.0f, 0.0f);         // 角度：kp, ki, kd
 ```
@@ -869,8 +1036,9 @@ void uart_error_hook(UART_HandleTypeDef *huart) { /* HAL_UART_ErrorCallback の�
 
 ### init は 1 回、update は毎回
 
-- `init` は `USER CODE BEGIN 2` で 1 回だけ。1 つの UART・CAN につき 1 回です
-- `update` はループの中で毎回 (SBUS は毎回、エンコーダーは 10〜20ms ごと、ロボマスは 1ms ごと)
+- `init` は `setup()` で 1 回だけ。1 つの UART・CAN につき 1 回です
+- `update` は `loop()` の中で (SBUS は毎回、エンコーダーは 10〜20ms ごと、ロボマスは毎回。送るのは 1ms に 1 回)
+- 自分のコードは `loop.c` に書き、`main.c` にはスクリプトが足した行のほかは書きません
 
 ---
 
@@ -878,11 +1046,10 @@ void uart_error_hook(UART_HandleTypeDef *huart) { /* HAL_UART_ErrorCallback の�
 
 ### 何がだめだったかを表示する
 
-ライブラリは、失敗すると `lib_error_hook` という関数を呼びます。これを `main.c` の `USER CODE BEGIN 0` に書いておくと、
-原因がシリアルモニターに出ます (講習 02 の `_write` も必要です)。
+ライブラリは、失敗すると `lib_error_hook` という関数を呼びます。これを `loop.c` の関数の外 (`setup()` より上) に書いておくと、
+原因がシリアルモニターに出ます (「[準備 3](#準備-3loopc-に書く)」の `__io_putchar` も必要です)。
 
 ```c
-/* USER CODE BEGIN 0 */
 void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリが失敗したら呼ばれる
   printf("lib error %d in %s\r\n", (int)err, where);        // 番号と、失敗した関数の名前を表示
 }
@@ -905,10 +1072,13 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 |---|---|
 | ビルドで `multiple definition of 'HAL_...'` | 自分で書いたコールバックとライブラリのものが重なっている。自分の方を消す (SBUS 以外の UART なら `uart_rx_event_hook` に移す) |
 | ビルドで `multiple definition of 'can_send'` など | 自分の関数の名前がライブラリと同じ。自分の方の名前を変える |
-| `dinosaur_library.h` が見つからない／`add_subdirectory` でエラー | CMakeLists.txt の 2 か所を足した？ ライブラリのフォルダはプロジェクトの隣で、名前はちょうど `dinosaur_library`？ (ZIP の「-main」が残っていない？) |
+| `dinosaur_library.h` が見つからない／`add_subdirectory` でエラー | CMakeLists.txt の 3 か所を足した？ ライブラリのフォルダはプロジェクトの隣で、名前はちょうど `dinosaur_library`？ (ZIP の「-main」が残っていない？) |
 | `sbus_ok` がずっと 0 | 講習 04 のトラブルの表と同じ確認 (配線・反転・通信設定・NVIC)。DMA が Circular だと `sbus_init` が失敗する |
 | スティックを離しても `sbus_stick` が 0 にならない／端まで倒しても ±1.0 にならない | プロポの値がずれている。「[プロポの値がずれているとき](#プロポの値がずれているとき)」の手順で `sbus_set_channel_range` を書く |
-| 値がずっと変わらない | ループで `sbus_update` / `encoder_update` を呼んでいる？ |
+| 値がずっと変わらない | `loop()` で `sbus_update` / `encoder_update` を呼んでいる？ |
+| ビルドで `'huart5' undeclared` など | `loop.c` に `#include "usart.h"` (または `extern`) を書いた？「[loop.c から huart5 や htim4 を使う](#loopc-から-huart5-や-htim4-を使う)」 |
+| ビルドで `undefined reference to 'setup'` / `'loop'` | CMakeLists.txt の `target_sources` に `Core/Src/loop.c` を足した？ |
+| ロボマスがガクガクする・止まる | `loop()` の中に `HAL_Delay` を書いていない？ |
 | `can_init` が `LIB_ERR_IRQ_OFF` | NVIC で「CAN1 RX0 interrupt」と「CAN1 TX interrupts」の両方にチェックした？ |
 | CAN で何も受け取れない | `can_listen` より先に `can_init` を呼んだ？ (逆だと `lib error 1 in can_listen`) 講習 08 のフィルタの設定が残っていない？ 講習 08 のつまずきポイント (速度・終端抵抗・Normal モード) も確認 |
 | `robomas_ok` がずっと false | ESC の ID と `robomas_add` の ID は同じ？ CAN は 1Mbps・Normal？ ESC に電源が入っている？ |
@@ -957,7 +1127,7 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 ## 関数の一覧
 
 このライブラリを入れると使えるようになる関数の全部です。`include/` の中のファイルにも、同じことがコメントで書いてあります。
-「場所」の列は、`main.c` のどこで呼ぶかの目安です (PV = `USER CODE BEGIN PV`、2 = `USER CODE BEGIN 2`、ループ = `while (1)` の中)。
+「場所」の列は、`loop.c` のどこで呼ぶかの目安です (setup = `setup()` の中、loop = `loop()` の中)。
 
 ### 入れ物 (型)
 
@@ -976,17 +1146,17 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 
 | 関数 | 場所 | 返すもの | できること |
 |---|---|---|---|
-| `sbus_init(&sbus, &huart5)` | 2 | `lib_status_t` | UART の DMA 受信を始める。受信が止まっても自動で受信し直す |
-| `sbus_update(&sbus)` | ループ | — | 届いた最新の値を写し取り、受信できているかを判定する。値を読む前に毎回呼ぶ |
-| `sbus_ok(&sbus)` | ループ | true / false | 受信できていれば true。まだ届かない・0.2 秒届かない・送信機を見失ったときは false |
-| `sbus_stick(&sbus, ch)` | ループ | −1.0〜+1.0 (`float`) | スティックの値。真ん中で 0。`sbus_ok` が false なら 0 |
-| `sbus_switch3(&sbus, ch)` | ループ | −1 / 0 / +1 | 3 段スイッチ。生の値が大きい方が +1。`sbus_ok` が false なら 0 |
-| `sbus_switch2(&sbus, ch)` | ループ | 0 / 1 | 2 段スイッチ。`sbus_ok` が false なら 0 |
-| `sbus_raw(&sbus, ch)` | ループ | 整数 (ch によって違う) | 届いた数字そのまま。スティックならだいたい 368〜1680、スイッチは段ごとに決まった値で、ch やプロポによって違う。`sbus_ok` が false でも最後に届いた値 |
-| `sbus_set_stick_range(&sbus, 最小, 真ん中, 最大)` | 2 | — | 全部の ch の値の範囲を送信機に合わせる (初期値 368 / 1024 / 1680) |
-| `sbus_set_deadband(&sbus, 幅)` | 2 | — | 全部の ch の不感帯 (初期値 26) |
-| `sbus_set_channel_range(&sbus, ch, 最小, 真ん中, 最大)` | 2 | — | **その ch だけ**範囲を直す (値がずれたプロポ用) |
-| `sbus_set_channel_deadband(&sbus, ch, 幅)` | 2 | — | **その ch だけ**不感帯を変える |
+| `sbus_init(&sbus, &huart5)` | setup | `lib_status_t` | UART の DMA 受信を始める。受信が止まっても自動で受信し直す |
+| `sbus_update(&sbus)` | loop | — | 届いた最新の値を写し取り、受信できているかを判定する。値を読む前に毎回呼ぶ |
+| `sbus_ok(&sbus)` | loop | true / false | 受信できていれば true。まだ届かない・0.2 秒届かない・送信機を見失ったときは false |
+| `sbus_stick(&sbus, ch)` | loop | −1.0〜+1.0 (`float`) | スティックの値。真ん中で 0。`sbus_ok` が false なら 0 |
+| `sbus_switch3(&sbus, ch)` | loop | −1 / 0 / +1 | 3 段スイッチ。生の値が大きい方が +1。`sbus_ok` が false なら 0 |
+| `sbus_switch2(&sbus, ch)` | loop | 0 / 1 | 2 段スイッチ。`sbus_ok` が false なら 0 |
+| `sbus_raw(&sbus, ch)` | loop | 整数 (ch によって違う) | 届いた数字そのまま。スティックならだいたい 368〜1680、スイッチは段ごとに決まった値で、ch やプロポによって違う。`sbus_ok` が false でも最後に届いた値 |
+| `sbus_set_stick_range(&sbus, 最小, 真ん中, 最大)` | setup | — | 全部の ch の値の範囲を送信機に合わせる (初期値 368 / 1024 / 1680) |
+| `sbus_set_deadband(&sbus, 幅)` | setup | — | 全部の ch の不感帯 (初期値 26) |
+| `sbus_set_channel_range(&sbus, ch, 最小, 真ん中, 最大)` | setup | — | **その ch だけ**範囲を直す (値がずれたプロポ用) |
+| `sbus_set_channel_deadband(&sbus, ch, 幅)` | setup | — | **その ch だけ**不感帯を変える |
 | `sbus_frame_count(&sbus)` | どこでも | 数 | 受け取ったデータの回数 (うまくいかないときの確認用) |
 | `sbus_error_count(&sbus)` | どこでも | 数 | UART のエラーの回数 (うまくいかないときの確認用) |
 
@@ -996,29 +1166,29 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 
 | 関数 | 場所 | 返すもの | できること |
 |---|---|---|---|
-| `encoder_init(&enc, &htim4, 1 回転のカウント数)` | 2 | `lib_status_t` | タイマーで数え始め、今の位置を 0 にする。カウント数は PPR × 4 |
-| `encoder_update(&enc)` | ループ (10〜20ms ごと) | — | タイマーを読んで、カウント・回転数を計算する |
-| `encoder_rpm(&enc)` | ループ | 小数 | 回転数 [rpm]。逆回転はマイナス |
-| `encoder_count(&enc)` | ループ | 整数 | 起動 (または `encoder_reset`) からのカウントの合計 |
-| `encoder_delta(&enc)` | ループ | 整数 | 前の `encoder_update` からのカウントの差 |
-| `encoder_turns(&enc)` | ループ | 小数 | 何回転したか (カウントの合計 ÷ 1 回転のカウント数) |
+| `encoder_init(&enc, &htim4, 1 回転のカウント数)` | setup | `lib_status_t` | タイマーで数え始め、今の位置を 0 にする。カウント数は PPR × 4 |
+| `encoder_update(&enc)` | loop (10〜20ms ごと) | — | タイマーを読んで、カウント・回転数を計算する |
+| `encoder_rpm(&enc)` | loop | 小数 | 回転数 [rpm]。逆回転はマイナス |
+| `encoder_count(&enc)` | loop | 整数 | 起動 (または `encoder_reset`) からのカウントの合計 |
+| `encoder_delta(&enc)` | loop | 整数 | 前の `encoder_update` からのカウントの差 |
+| `encoder_turns(&enc)` | loop | 小数 | 何回転したか (カウントの合計 ÷ 1 回転のカウント数) |
 | `encoder_reset(&enc)` | どこでも | — | カウントの合計を 0 に戻す (原点合わせ) |
-| `encoder_set_reverse(&enc, true)` | 2 | — | 数える向きを逆にする |
+| `encoder_set_reverse(&enc, true)` | setup | — | 数える向きを逆にする |
 
 ### CAN (`can_`)
 
 | 関数 | 場所 | 返すもの | できること |
 |---|---|---|---|
-| `can_init(&can1, &hcan1)` | 2 | `lib_status_t` | フィルタの設定・開始・割り込みまで全部やる。ほかの `can_` より先に呼ぶ |
+| `can_init(&can1, &hcan1)` | setup | `lib_status_t` | フィルタの設定・開始・割り込みまで全部やる。ほかの `can_` より先に呼ぶ |
 | `can_send(&can1, ID, d, バイト数)` | どこでも | `lib_status_t` | ID でデータを送る (0〜8 バイト)。すぐ送れなければ順番待ちして、積んだ順に送る |
-| `can_listen(&can1, ID, &box)` | 2 | `lib_status_t` | その ID が届いたら `box` にしまっておく (最新の 1 回分) |
-| `can_read(&box, r)` | ループ | true / false | 前に読んだあとに新しく届いていれば、`r` (8 バイト) に写して true |
-| `can_peek(&box, r)` | ループ | true / false | 新しいかに関係なく、最後に届いたデータを `r` に写す。一度も届いていなければ false |
-| `can_age_ms(&box)` | ループ | ms | その ID が最後に届いてからの時間。一度も届いていなければとても大きい数 (`UINT32_MAX`) |
-| `can_bus_age_ms(&can1)` | ループ | ms | どの ID でもいいので、最後に何か届いてからの時間 |
+| `can_listen(&can1, ID, &box)` | setup | `lib_status_t` | その ID が届いたら `box` にしまっておく (最新の 1 回分) |
+| `can_read(&box, r)` | loop | true / false | 前に読んだあとに新しく届いていれば、`r` (8 バイト) に写して true |
+| `can_peek(&box, r)` | loop | true / false | 新しいかに関係なく、最後に届いたデータを `r` に写す。一度も届いていなければ false |
+| `can_age_ms(&box)` | loop | ms | その ID が最後に届いてからの時間。一度も届いていなければとても大きい数 (`UINT32_MAX`) |
+| `can_bus_age_ms(&can1)` | loop | ms | どの ID でもいいので、最後に何か届いてからの時間 |
 | `can_dropped_count(&can1)` | どこでも | 数 | 送れずに捨てたデータの数 (うまくいかないときの確認用) |
-| `can_subscribe(&can1, ID, 関数, NULL)` | 2 | `lib_status_t` | その ID が届いた瞬間に、自分の関数を呼んでもらう (割り込みの中で動くので短く書く) |
-| `can_subscribe_range(&can1, 最初の ID, 最後の ID, 関数, NULL)` | 2 | `lib_status_t` | ID の範囲でまとめて、届いた瞬間に関数を呼んでもらう |
+| `can_subscribe(&can1, ID, 関数, NULL)` | setup | `lib_status_t` | その ID が届いた瞬間に、自分の関数を呼んでもらう (割り込みの中で動くので短く書く) |
+| `can_subscribe_range(&can1, 最初の ID, 最後の ID, 関数, NULL)` | setup | `lib_status_t` | ID の範囲でまとめて、届いた瞬間に関数を呼んでもらう |
 
 データの詰め方・取り出し方 (CAN の設定をしていないプロジェクトでも使えます)。`d` は 8 バイトの配列、`位置` は何バイト目から入れるか。
 
@@ -1026,8 +1196,8 @@ void lib_error_hook(lib_status_t err, const char *where) {   // ライブラリ�
 |---|---|---|---|
 | `can_put_u8(d, 位置, 値)` | `can_get_u8(d, 位置)` | 0〜255 | 1 |
 | `can_put_i8(d, 位置, 値)` | `can_get_i8(d, 位置)` | −128〜127 | 1 |
-| `can_put_u16(d, 位置, 値)` | `can_get_u16(d, 位置)` | 0〜65535 | 2 |
-| `can_put_i16(d, 位置, 値)` | `can_get_i16(d, 位置)` | −32768〜32767 | 2 |
+| `can_put_u16(d, 位置, 値)` | `can_get_u16(d, 位置)` | 0〜65535 | setup |
+| `can_put_i16(d, 位置, 値)` | `can_get_i16(d, 位置)` | −32768〜32767 | setup |
 | `can_put_u32(d, 位置, 値)` | `can_get_u32(d, 位置)` | 0〜約 42 億 | 4 |
 | `can_put_i32(d, 位置, 値)` | `can_get_i32(d, 位置)` | 約 ±21 億 | 4 |
 | `can_put_float(d, 位置, 値)` | `can_get_float(d, 位置)` | 小数 | 4 |
@@ -1044,40 +1214,40 @@ void on_rx(uint32_t id, const uint8_t *data, uint8_t len, void *arg) {
 
 | 関数 | 場所 | 返すもの | できること |
 |---|---|---|---|
-| `encoder_can_send(&can1, ID, &enc)` | ループ (10ms ごと) | `lib_status_t` | エンコーダーのカウントの合計と rpm を、1 回分のデータで送る |
-| `encoder_can_listen(&can1, ID, &wheel)` | 2 | `lib_status_t` | 送られてくるエンコーダーの値を受け取り始める |
-| `encoder_can_rpm(&wheel)` | ループ | 小数 | 送られてきた rpm。まだ届いていなければ 0 |
-| `encoder_can_count(&wheel)` | ループ | 整数 | 送られてきたカウントの合計。まだ届いていなければ 0 |
-| `encoder_can_age_ms(&wheel)` | ループ | ms | 最後に届いてからの時間。一度も届いていなければ `UINT32_MAX` |
+| `encoder_can_send(&can1, ID, &enc)` | loop (10ms ごと) | `lib_status_t` | エンコーダーのカウントの合計と rpm を、1 回分のデータで送る |
+| `encoder_can_listen(&can1, ID, &wheel)` | setup | `lib_status_t` | 送られてくるエンコーダーの値を受け取り始める |
+| `encoder_can_rpm(&wheel)` | loop | 小数 | 送られてきた rpm。まだ届いていなければ 0 |
+| `encoder_can_count(&wheel)` | loop | 整数 | 送られてきたカウントの合計。まだ届いていなければ 0 |
+| `encoder_can_age_ms(&wheel)` | loop | ms | 最後に届いてからの時間。一度も届いていなければ `UINT32_MAX` |
 
 ### ロボマス (`robomas_`)
 
 | 関数 | 場所 | 返すもの | できること |
 |---|---|---|---|
-| `robomas_init(&rm, &can1)` | 2 | `lib_status_t` | ESC からの返事を受け取り始める。`can_init` のあとに呼ぶ |
-| `robomas_add(&rm, 種類, ESC の ID)` | 2 | モーターの場所 (失敗は NULL) | モーターを登録する。種類は `ROBOMAS_M3508` か `ROBOMAS_M2006`、ID は 1〜8 |
-| `robomas_set_rpm(m, rpm)` | ループ | — | 出力軸の回転数を指定して回す |
-| `robomas_set_angle(m, 角度)` | ループ | — | 出力軸の角度 [度] まで回って止まる |
-| `robomas_set_current(m, 値)` | ループ | — | 電流を直接指定する (M3508 は ±16384、M2006 は ±10000 まで) |
-| `robomas_update(&rm)` | ループ (1ms ごと) | `lib_status_t` | 全部のモーターの電流を計算して送る。同じ 1ms に何回呼んでも送るのは 1 回 |
-| `robomas_stop_all(&rm)` | ループ | — | 全部のモーターを止める (電流 0)。送るのは次の `robomas_update` |
-| `robomas_rpm(m)` | ループ | 小数 | 今の出力軸の回転数 [rpm] |
-| `robomas_angle(m)` | ループ | 小数 | 今の出力軸の角度 [度]。何回転しても数え続ける |
+| `robomas_init(&rm, &can1)` | setup | `lib_status_t` | ESC からの返事を受け取り始める。`can_init` のあとに呼ぶ |
+| `robomas_add(&rm, 種類, ESC の ID)` | setup | モーターの場所 (失敗は NULL) | モーターを登録する。種類は `ROBOMAS_M3508` か `ROBOMAS_M2006`、ID は 1〜8 |
+| `robomas_set_rpm(m, rpm)` | loop | — | 出力軸の回転数を指定して回す |
+| `robomas_set_angle(m, 角度)` | loop | — | 出力軸の角度 [度] まで回って止まる |
+| `robomas_set_current(m, 値)` | loop | — | 電流を直接指定する (M3508 は ±16384、M2006 は ±10000 まで) |
+| `robomas_update(&rm)` | loop (1ms ごと) | `lib_status_t` | 全部のモーターの電流を計算して送る。同じ 1ms に何回呼んでも送るのは 1 回 |
+| `robomas_stop_all(&rm)` | loop | — | 全部のモーターを止める (電流 0)。送るのは次の `robomas_update` |
+| `robomas_rpm(m)` | loop | 小数 | 今の出力軸の回転数 [rpm] |
+| `robomas_angle(m)` | loop | 小数 | 今の出力軸の角度 [度]。何回転しても数え続ける |
 | `robomas_reset_angle(m)` | どこでも | — | 今の位置を 0 度にする |
-| `robomas_current(m)` | ループ | 整数 | 今の電流 (生の値) |
-| `robomas_temp(m)` | ループ | ℃ | 今の温度 (M3508 だけ。M2006 は 0) |
-| `robomas_ok(m)` | ループ | true / false | ESC からの返事が 100ms 以内に届いていれば true |
-| `robomas_set_speed_pid(m, kp, ki, kd)` | 2 | — | 速度 PID のゲインを変える (初期値 1.5 / 0.08 / 0) |
-| `robomas_set_angle_pid(m, kp, ki, kd)` | 2 | — | 角度 PID のゲインを変える (初期値 2.0 / 0 / 0) |
-| `robomas_set_speed_i_limit(m, 上限)` | 2 | — | 速度の積分の上限を変える (初期値 5000) |
-| `robomas_set_angle_max_rpm(m, rpm)` | 2 | — | 角度制御で目標まで動くときの最高回転数を変える (初期値 100) |
-| `robomas_set_gear_ratio(m, ギア比)` | 2 | — | ギア比を変える (外付けのギアがあるときなど) |
-| `robomas_set_accel_limit(m, rpm/s)` | 2 | — | 速度制御で、1 秒あたりに変えてよい速さの上限 (0 = 上限なし。初期値) |
-| `robomas_set_current_limit(m, 値)` | 2 | — | 流す電流の上限 (初期値は M3508 が 16384、M2006 が 10000) |
+| `robomas_current(m)` | loop | 整数 | 今の電流 (生の値) |
+| `robomas_temp(m)` | loop | ℃ | 今の温度 (M3508 だけ。M2006 は 0) |
+| `robomas_ok(m)` | loop | true / false | ESC からの返事が 100ms 以内に届いていれば true |
+| `robomas_set_speed_pid(m, kp, ki, kd)` | setup | — | 速度 PID のゲインを変える (初期値 1.5 / 0.08 / 0) |
+| `robomas_set_angle_pid(m, kp, ki, kd)` | setup | — | 角度 PID のゲインを変える (初期値 2.0 / 0 / 0) |
+| `robomas_set_speed_i_limit(m, 上限)` | setup | — | 速度の積分の上限を変える (初期値 5000) |
+| `robomas_set_angle_max_rpm(m, rpm)` | setup | — | 角度制御で目標まで動くときの最高回転数を変える (初期値 100) |
+| `robomas_set_gear_ratio(m, ギア比)` | setup | — | ギア比を変える (外付けのギアがあるときなど) |
+| `robomas_set_accel_limit(m, rpm/s)` | setup | — | 速度制御で、1 秒あたりに変えてよい速さの上限 (0 = 上限なし。初期値) |
+| `robomas_set_current_limit(m, 値)` | setup | — | 流す電流の上限 (初期値は M3508 が 16384、M2006 が 10000) |
 
 ### 自分で書くと呼ばれる関数
 
-同じ名前で `main.c` に書くと、ライブラリが呼んでくれます。書かなければ何もしません。
+同じ名前で `loop.c` に書くと、ライブラリが呼んでくれます。書かなければ何もしません。
 
 | 関数 | いつ呼ばれるか |
 |---|---|
@@ -1086,6 +1256,7 @@ void on_rx(uint32_t id, const uint8_t *data, uint8_t len, void *arg) {
 | `void uart_error_hook(UART_HandleTypeDef *huart)` | SBUS 以外の UART でエラーが起きたとき (`HAL_UART_ErrorCallback` の代わり) |
 
 使い方の例は `examples/` フォルダにあります (プロポでロボマスを回す／エンコーダーを CAN で送る／受け取る)。
+どれも、`setup()` で `◯◯_init()` を、`loop()` で `◯◯_loop()` を呼ぶ形です。
 
 ---
 

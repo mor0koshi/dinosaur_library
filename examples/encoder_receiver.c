@@ -4,8 +4,9 @@
  * CubeMX の設定:
  *   - CAN1: 1Mbps、NVIC で CAN1 RX0 と CAN1 TX の割り込みをオン
  *
- * main.c の USER CODE BEGIN 2 で example_encoder_receiver_init() を 1 回、
- * while (1) の中で example_encoder_receiver_loop() を呼ぶ。
+ * loop.c の setup() で example_encoder_receiver_init() を 1 回、
+ * loop() の中で example_encoder_receiver_loop() を呼ぶ (main.c には何も書かない)。
+ * loop.h に void example_encoder_receiver_init(void); と void example_encoder_receiver_loop(void); を足しておく。
  */
 #include "dinosaur_library.h"
 
