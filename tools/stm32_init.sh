@@ -81,7 +81,7 @@ H
 [ -f Core/Src/loop.c ] || cat > Core/Src/loop.c <<'C'
 #include "loop.h"
 
-// main.c で作られた htim1 や huart2 などを使うときは、ここに書く
+// tim.h や usart.h がないプロジェクトで htim1 や huart2 などを使うときは、ここに書く
 // 例: extern TIM_HandleTypeDef htim1;
 
 void setup(void)
@@ -94,6 +94,49 @@ void loop(void)
   // Main loop code here
 }
 C
+
+# CubeMX の「周辺機能ごとに .c/.h を分ける」設定がオンなら、usart.h・can.h・tim.h などを loop.c で include する
+# (CubeMX が作ったヘッダー = MX_○○_Init があるもの。そのうち、huart2 などのハンドルが入っているものだけ)
+for h in Core/Inc/*.h; do
+  grep -qE '^\s*void\s+MX_\w+_Init\(void\);' "$h" && grep -qE '^\s*extern\s+\w+_HandleTypeDef\s+\w+;' "$h" || continue
+  h=${h##*/}
+  grep -qE "^\s*#\s*include\s+\"$h\"" Core/Src/loop.c && continue
+  add_after Core/Src/loop.c '^\s*#\s*include' "#include \"$h\"" last
+  echo "loop.c: #include \"$h\" を足しました"
+done
+
+# printf の文字を PC につながった UART に送る __io_putchar を loop.c に足す
+# どの UART かは、.ioc の TX ピンに付いたラベル (Nucleo なら USART_TX / VCP_TX / STLK_RX など) で決める。
+# ラベルがなければ、SBUS (100000bps) 以外の UART が 1 つだけのときにそれを使う。決められなければ足さない
+find_printf_uart() {
+  cat ./*.ioc 2>/dev/null | awk '
+    { sub(/\r$/, ""); i = index($0, "="); key = substr($0, 1, i - 1); val = substr($0, i + 1) }
+    key ~ /^P.*\.Signal$/ && val ~ /^(LP)?US?ART[0-9]+_TX$/ {
+      sub(/\.Signal$/, "", key); sub(/_TX$/, "", val); pin[++n] = key; uart[n] = val
+    }
+    key ~ /^P.*\.GPIO_Label$/ && val ~ /USART_TX|VCP|STLK|STLINK/ { sub(/\.GPIO_Label$/, "", key); pc[key] = 1 }
+    key ~ /^(LP)?US?ART[0-9]+\.BaudRate$/ { sub(/\.BaudRate$/, "", key); baud[key] = val }
+    END {
+      for (i = 1; i <= n; i++) if (pin[i] in pc) { print uart[i]; exit }
+      for (i = 1; i <= n; i++) if (baud[uart[i]] != 100000) { c++; u = uart[i] }
+      if (c == 1) print u
+    }'
+}
+if grep -qE '^\s*int\s+(__io_putchar|_write)\s*\(' Core/Src/*.c; then
+  echo "printf: 出力先 (__io_putchar か _write) はもうあります"
+else
+  UART=$(find_printf_uart)
+  HUART=h$(echo "$UART" | tr 'A-Z' 'a-z' | sed 's/^usart/uart/')   # USART2 → huart2、LPUART1 → hlpuart1
+  if [ -n "$UART" ] && grep -qE "^\s*UART_HandleTypeDef\s+$HUART;" Core/Src/*.c; then
+    # usart.h にハンドルがあれば extern はいらない
+    EXTERN="extern UART_HandleTypeDef $HUART;\n"
+    if grep -qsE "^\s*extern\s+UART_HandleTypeDef\s+$HUART;" Core/Inc/usart.h; then EXTERN=; fi
+    add_after Core/Src/loop.c '^\s*#\s*include' "#include <stdio.h>\n\n// printf -> $UART\n${EXTERN}int __io_putchar(int ch)\n{\n  HAL_UART_Transmit(&$HUART, (uint8_t *)&ch, 1, 10);\n  return ch;\n}" last
+    echo "printf: $UART ($HUART) に出します"
+  else
+    echo "注意: printf を出す UART を決められませんでした。README の「準備 3」を見て、loop.c に __io_putchar を書いてください"
+  fi
+fi
 
 # main.c(USER CODE の中だけに追加するので CubeMX 再生成でも消えない)
 # loop.h → dinosaur_library.h の順に Includes の下へ入れるので、上から dinosaur_library.h, loop.h の順になる

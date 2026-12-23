@@ -101,7 +101,7 @@ if (-not (Test-Path $loopC)) {
     Write-New $loopC ((
         '#include "loop.h"',
         '',
-        '// main.c で作られた htim1 や huart2 などを使うときは、ここに書く',
+        '// tim.h や usart.h がないプロジェクトで htim1 や huart2 などを使うときは、ここに書く',
         '// 例: extern TIM_HandleTypeDef htim1;',
         '',
         'void setup(void)',
@@ -115,6 +115,69 @@ if (-not (Test-Path $loopC)) {
         '}',
         ''
     ) -join "`n")
+}
+
+# CubeMX の「周辺機能ごとに .c/.h を分ける」設定がオンなら、usart.h・can.h・tim.h などを loop.c で include する
+# (CubeMX が作ったヘッダー = MX_○○_Init があるもの。そのうち、huart2 などのハンドルが入っているものだけ)
+foreach ($f in (Get-ChildItem -Path (Join-Path $proj 'Core/Inc') -Filter '*.h' | Sort-Object Name)) {
+    $t = Read-Text $f.FullName
+    if ($t -cnotmatch '(?m)^\s*void\s+MX_\w+_Init\(void\);') { continue }
+    if ($t -cnotmatch '(?m)^\s*extern\s+\w+_HandleTypeDef\s+\w+;') { continue }
+    $h = $f.Name
+    $t = Read-Text $loopC
+    if ($t -cmatch ('(?m)^\s*#\s*include\s+"' + [regex]::Escape($h) + '"')) { continue }
+    Write-Text $loopC (Add-After $t '^\s*#\s*include' "#include `"$h`"" -Last)
+    Write-Host "loop.c: #include `"$h`" を足しました"
+}
+
+# printf の文字を PC につながった UART に送る __io_putchar を loop.c に足す
+# どの UART かは、.ioc の TX ピンに付いたラベル (Nucleo なら USART_TX / VCP_TX / STLK_RX など) で決める。
+# ラベルがなければ、SBUS (100000bps) 以外の UART が 1 つだけのときにそれを使う。決められなければ足さない
+function Find-PrintfUart {
+    $pins = @(); $uarts = @()   # 同じ番号どうしが組 (TX ピンと、その UART)
+    $pc = @{}; $baud = @{}
+    foreach ($f in (Get-ChildItem -Path $proj -Filter '*.ioc')) {
+        foreach ($l in ((Read-Text $f.FullName) -split "`r?`n")) {
+            if     ($l -cmatch '^(P.*)\.Signal=((LP)?US?ART[0-9]+)_TX$')          { $pins += $Matches[1]; $uarts += $Matches[2] }
+            elseif ($l -cmatch '^(P.*)\.GPIO_Label=.*(USART_TX|VCP|STLK|STLINK)') { $pc[$Matches[1]] = $true }
+            elseif ($l -cmatch '^((LP)?US?ART[0-9]+)\.BaudRate=(.*)$')            { $baud[$Matches[1]] = $Matches[3] }
+        }
+    }
+    for ($i = 0; $i -lt $pins.Count; $i++) {
+        if ($pc.ContainsKey($pins[$i])) { return $uarts[$i] }
+    }
+    $rest = @()
+    foreach ($u in $uarts) { if ($baud[$u] -ne '100000') { $rest += $u } }
+    if ($rest.Count -eq 1) { return $rest[0] }
+    return ''
+}
+$src = (Get-ChildItem -Path (Join-Path $proj 'Core/Src') -Filter '*.c' | ForEach-Object { Read-Text $_.FullName }) -join "`n"
+if ($src -cmatch '(?m)^\s*int\s+(__io_putchar|_write)\s*\(') {
+    Write-Host 'printf: 出力先 (__io_putchar か _write) はもうあります'
+} else {
+    $uart = Find-PrintfUart
+    $huart = 'h' + ($uart.ToLowerInvariant() -replace '^usart', 'uart')   # USART2 → huart2、LPUART1 → hlpuart1
+    if ($uart -and ($src -cmatch "(?m)^\s*UART_HandleTypeDef\s+$huart;")) {
+        # usart.h にハンドルがあれば extern はいらない
+        $usartH = Join-Path $proj 'Core/Inc/usart.h'
+        $extern = @("extern UART_HandleTypeDef $huart;")
+        if ((Test-Path $usartH) -and ((Read-Text $usartH) -cmatch "(?m)^\s*extern\s+UART_HandleTypeDef\s+$huart;")) { $extern = @() }
+        $put = (@(
+            '#include <stdio.h>',
+            '',
+            "// printf -> $uart"
+        ) + $extern + @(
+            'int __io_putchar(int ch)',
+            '{',
+            "  HAL_UART_Transmit(&$huart, (uint8_t *)&ch, 1, 10);",
+            '  return ch;',
+            '}'
+        )) -join "`n"
+        Write-Text $loopC (Add-After (Read-Text $loopC) '^\s*#\s*include' $put -Last)
+        Write-Host "printf: $uart ($huart) に出します"
+    } else {
+        Write-Host '注意: printf を出す UART を決められませんでした。README の「準備 3」を見て、loop.c に __io_putchar を書いてください'
+    }
 }
 
 # main.c(USER CODE の中だけに追加するので CubeMX 再生成でも消えない)

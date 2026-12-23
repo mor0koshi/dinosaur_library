@@ -143,6 +143,9 @@ bash ../dinosaur_library/tools/stm32_init.sh
 - `Core/Inc/loop.h` と `Core/Src/loop.c` を作る
 - main.c の USER CODE の中に `#include`、`setup();`、`loop();` を追加する
 - CMakeLists.txt に dinosaur_library と loop.c を追加する
+- CubeMX の設定で `usart.h`・`can.h`・`tim.h` などが作られていれば、`loop.c` に `#include` を追加する (「[loop.c から huart5 や htim4 を使う](#loopc-から-huart5-や-htim4-を使う)」)
+- `.ioc` を読んで、PC につながった UART に printf の文字を送る `__io_putchar` を `loop.c` に追加する
+  (もう `__io_putchar` か `_write` を書いてあれば何もしない。UART を決められないときは「注意」と出るので、「[準備 3](#準備-3loopc-に書く)」を見て自分で書く)
 - CMakeLists.txt に、printf で小数を表示できるようにする 1 行を追加する (「[④ printf で小数を表示できるようにする](#④-printf-で小数を表示できるようにする)」)
 
 そのあと VS Code で「CMake: Delete Cache and Reconfigure」を実行してからビルドします。
@@ -162,7 +165,7 @@ bash ../dinosaur_library/tools/stm32_init.sh
 | **オン** (おすすめ) | `usart.c`・`can.c`・`tim.c` など、周辺機能ごとのファイル | `#include "usart.h"` のように、使う周辺機能のヘッダーを include するだけ |
 | **オフ** (CubeMX の最初の状態) | `main.c` の中だけ | 使うハンドルを 1 つずつ `extern` で書く |
 
-**オンのとき** (`loop.c` の上のほう):
+**オンのとき** (`loop.c` の上のほう。スクリプトを使えば自動で入ります。あとから CubeMX で周辺機能を増やしたときは、もう一度スクリプトを実行すると、増えた分だけ足されます):
 
 ```c
 #include "loop.h"
@@ -374,7 +377,7 @@ void loop(void)
 | 書いたもの | 意味 |
 |---|---|
 | `static sbus_t sbus;` | 関数の外に作った入れ物は、プログラムが動いているあいだずっと残る。`static` を付けると「この `loop.c` の中だけで使う名前」になり、ほかのファイルの同じ名前とぶつからない |
-| `int __io_putchar(int ch)` | printf が 1 文字ずつ呼ぶ関数。ここで UART2 に送るので、printf の文字がシリアルモニターに出る。講習 02 で `main.c` に `_write` を書いていたら、それは消してこちらにする |
+| `int __io_putchar(int ch)` | printf が 1 文字ずつ呼ぶ関数。ここで UART2 に送るので、printf の文字がシリアルモニターに出る。**スクリプトを使った人は、もう `loop.c` に入っているので書かない** (2 つあるとビルドエラーになる)。講習 02 で `main.c` に `_write` を書いていたら、それは消してこちらにする |
 
 > [!IMPORTANT]
 > - `init` を `loop()` の中に書かないでください。毎回やり直しになって、正しく動きません
